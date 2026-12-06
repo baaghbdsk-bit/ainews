@@ -221,6 +221,9 @@ function repairSourceUrl(sourceUrl) {
   if (sourceUrl?.includes('huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/main/DeepSeek_V4.pdf')) {
     return 'https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro';
   }
+  if (/^https:\/\/(?:www\.)?unbiased\.ai\/model-card\/?$/.test(sourceUrl ?? '')) {
+    return 'https://web.archive.org/web/20260921162536/https://unbiased.ai/model-card/';
+  }
   return sourceUrl;
 }
 

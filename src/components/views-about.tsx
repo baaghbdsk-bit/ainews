@@ -30,8 +30,8 @@ export function AboutMainView() {
           Documenting the arc of <span className="about-v2-title-gradient">artificial intelligence.</span>
         </h1>
         <p className="about-v2-lede">
-          NeuBench is a living historical index and real-time radar tracking the pivotal releases,
-          architectural breakthroughs, and regulatory shifts shaping synthetic intelligence.
+          NeuBench brings AI research, products, models, and policy developments into a searchable,
+          date-based index with links to their sources.
         </p>
       </section>
 
@@ -41,28 +41,28 @@ export function AboutMainView() {
           <div className="about-v2-stat-value">6 Pillars</div>
           <div className="about-v2-stat-label">Systematic Taxonomy</div>
           <div className="about-v2-stat-desc">
-            Models, Products, Research, Policy &amp; Safety, Business, and Dev Tools covering the full frontier.
+            Categories include Models, Products, Research, Policy, Business, and Dev Tools.
           </div>
         </div>
         <div className="about-v2-stat-card">
-          <div className="about-v2-stat-value">20+ Feeds</div>
-          <div className="about-v2-stat-label">Primary Sources</div>
+          <div className="about-v2-stat-value">Source links</div>
+          <div className="about-v2-stat-label">Check the original context</div>
           <div className="about-v2-stat-desc">
-            Continuous automated ingestion from OpenAI, DeepMind, Anthropic, Meta, Mistral, and arXiv preprints.
+            Stories include links to cited publishers or research sources when available.
           </div>
         </div>
         <div className="about-v2-stat-card">
-          <div className="about-v2-stat-value">4+ Years</div>
-          <div className="about-v2-stat-label">Historical Depth</div>
+          <div className="about-v2-stat-value">Date-based index</div>
+          <div className="about-v2-stat-label">Browse earlier coverage</div>
           <div className="about-v2-stat-desc">
-            From early foundation transformers to unified multi-modal reasoning and autonomous agent systems.
+            Explore stories using the dates and metadata recorded for each entry.
           </div>
         </div>
         <div className="about-v2-stat-card">
-          <div className="about-v2-stat-value">100% Sourced</div>
-          <div className="about-v2-stat-label">Zero Hallucinations</div>
+          <div className="about-v2-stat-value">Editorial context</div>
+          <div className="about-v2-stat-label">Summaries and significance</div>
           <div className="about-v2-stat-desc">
-            Every dispatch links directly to verified technical whitepapers, repo commits, and official releases.
+            Entries may include concise summaries and context alongside source links.
           </div>
         </div>
       </section>
@@ -73,8 +73,8 @@ export function AboutMainView() {
           <span className="about-v2-section-kicker">Core Mission</span>
           <h2 className="about-v2-section-title">The signal vs. noise problem</h2>
           <p className="about-v2-section-subtitle">
-            The velocity of artificial intelligence development is without precedent. Hundreds of announcements,
-            preprints, and speculative narratives flood feeds daily. NeuBench preserves historical clarity.
+            AI developments are spread across research publications, product updates, and policy reports.
+            NeuBench brings these stories together in a searchable timeline.
           </p>
         </div>
 
@@ -85,8 +85,7 @@ export function AboutMainView() {
             </div>
             <h3 className="about-v2-card-title">Chronological Continuum</h3>
             <p className="about-v2-card-text">
-              Rather than treating news as disposable ephemera, NeuBench organizes developments into an interactive,
-              permanent timeline where cause, consequence, and architectural evolution remain transparent.
+              NeuBench organizes developments into an interactive timeline that can be explored by date and topic.
             </p>
           </div>
 
@@ -96,8 +95,8 @@ export function AboutMainView() {
             </div>
             <h3 className="about-v2-card-title">Objective Context</h3>
             <p className="about-v2-card-text">
-              Each entry is distilled into an objective executive summary paired with technical significance,
-              highlighting capability leaps, benchmark scores, and production readiness.
+              Summaries and significance notes provide context; source links let readers review the underlying
+              announcement or research.
             </p>
           </div>
 
@@ -105,10 +104,10 @@ export function AboutMainView() {
             <div className="about-v2-card-icon">
               <ShieldCheck size={22} />
             </div>
-            <h3 className="about-v2-card-title">Primary Attribution</h3>
+            <h3 className="about-v2-card-title">Source Attribution</h3>
             <p className="about-v2-card-text">
-              No third-party hearsay or synthetic speculation. Every story preserves verified primary publisher citations,
-              release notes, and direct links to origin publications.
+              Stories include source links when available, so readers can check claims against the cited publisher
+              or research publication.
             </p>
           </div>
         </div>
@@ -120,7 +119,7 @@ export function AboutMainView() {
           <span className="about-v2-section-kicker">Taxonomy</span>
           <h2 className="about-v2-section-title">Six Foundational Intelligence Vectors</h2>
           <p className="about-v2-section-subtitle">
-            Every dispatch in the NeuBench repository is classified across six vectors to provide precision filtering:
+            Stories are organized into six categories to support browsing and filtering:
           </p>
         </div>
 
@@ -201,9 +200,9 @@ export function AboutMainView() {
 
       {/* 5. Navigation Call to Action */}
       <section className="about-v2-cta" aria-label="Explore NeuBench">
-        <h2 className="about-v2-cta-title">Explore the Intelligence Radar</h2>
+        <h2 className="about-v2-cta-title">Explore NeuBench</h2>
         <p className="about-v2-cta-text">
-          Browse real-time dispatches, benchmark capability matrices, or track community consensus.
+          Browse recent dispatches, compare benchmark results, or see which stories the community is upvoting.
         </p>
         <div className="about-v2-cta-buttons">
           <Link href="/latest" className="about-v2-btn-primary">

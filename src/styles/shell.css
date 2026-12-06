@@ -774,6 +774,12 @@ h1 em {
     padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 
+  body:has(.auth-page-wrapper),
+  body:has(.auth-page),
+  body:has(.admin-page) {
+    padding-bottom: 0;
+  }
+
   .mobile-primary-nav {
     position: fixed;
     inset: auto 0 0;

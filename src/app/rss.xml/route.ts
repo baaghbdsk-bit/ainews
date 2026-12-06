@@ -50,9 +50,9 @@ export async function GET() {
   const rss = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
   <channel>
-    <title>NeuBench — Real-Time AI News &amp; Intelligence Radar</title>
+    <title>NeuBench — AI News, Research &amp; Model Benchmarks</title>
     <link>${siteUrl}</link>
-    <description>The one-stop destination for real-time AI news, breakthroughs, frontier research, and model releases.</description>
+    <description>Recent AI research, product updates, model releases, policy developments, and benchmark comparisons.</description>
     <language>en-us</language>
     <atom:link href="${siteUrl}/rss.xml" rel="self" type="application/rss+xml" />
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>

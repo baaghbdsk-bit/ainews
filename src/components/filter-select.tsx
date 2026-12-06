@@ -56,7 +56,6 @@ export function FilterSelect({
     if (!open) return;
     const index = options.findIndex((option) => option.value === value);
     const next = index >= 0 ? index : 0;
-    setActiveIndex(next);
     listRef.current?.focus();
     const item = listRef.current?.children[next];
     if (item instanceof HTMLElement) item.scrollIntoView({ block: 'nearest' });

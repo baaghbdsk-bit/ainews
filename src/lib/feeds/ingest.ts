@@ -315,13 +315,13 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
   // 7b. Notify search engines in real time via IndexNow
   if (newItems > 0 && insertedSlugs.length > 0) {
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://app.neubench.workers.dev';
-    const storyUrls = [`${siteUrl}/latest`, `${siteUrl}/trending`, `${siteUrl}/home`, `${siteUrl}/`];
+    const storyUrls = [`${siteUrl}/latest`, `${siteUrl}/trending`];
     submitToIndexNow(storyUrls).catch(() => {});
   }
 
-  // 8. Tell the timeline to re-resolve within the hour (only inside Next.js).
+  // 8. Tell the latest feed to re-resolve within the hour (only inside Next.js).
   try {
-    revalidatePath('/');
+    revalidatePath('/latest');
     revalidateTag(AI_NEWS_TAG, 'max');
     // The timeline also reads published rows directly (getPublishedStories), which
     // is cached under STORIES_TAG — invalidate it too so new/updated decks show up.

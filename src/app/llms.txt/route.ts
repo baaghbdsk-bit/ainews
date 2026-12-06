@@ -1,17 +1,17 @@
 export async function GET() {
   const content = `# NeuBench
-> The living pulse of artificial intelligence: real-time breakthrough radar, frontier model benchmarks, and capability economics.
+> A searchable index of AI developments with source links and model benchmark comparisons.
 
 ## Overview
-NeuBench (https://neubench.netlify.app) is an independent historical index and real-time radar tracking the pivotal releases, architectural leaps, and regulatory shifts defining synthetic intelligence. It tracks AI models, companies, research papers, infrastructure advancements, and policies with empirical rigor.
+NeuBench (https://neubench.netlify.app) organizes AI model releases, product updates, research, infrastructure, and policy developments in a date-based timeline.
 
 ## Core Destinations
-- **Live Stream & Historical Index**: https://neubench.netlify.app/
-  Real-time chronological stream of AI milestones, filtered by topic (Models, Products, Research, Business, Policy, Dev Tools), company, and date.
+- **Latest Stories & Historical Index**: https://neubench.netlify.app/latest
+  Browse stories by date, topic, and company, with links to cited sources when available.
 - **Frontier Model Benchmarks**: https://neubench.netlify.app/benchmarks
-  Side-by-side interactive comparator across 130+ frontier AI models, covering terminal coding, agentic capabilities, reasoning, mathematics, context windows, and API pricing.
+  Compare tracked models across coding, agentic tasks, reasoning, mathematics, context windows, and API pricing. Scores include source and evaluation details where available.
 - **Entity Topic Dossiers**: https://neubench.netlify.app/topic/{entity-slug}
-  Curated chronological coverage for key AI labs and ecosystems including OpenAI, Anthropic, Google DeepMind, Meta, DeepSeek, Mistral, xAI, and Microsoft.
+  Browse chronological coverage for AI labs and ecosystems including OpenAI, Anthropic, Google DeepMind, Meta, DeepSeek, Mistral, xAI, and Microsoft.
 
 ## Key Tracked Benchmark Metrics
 - **Coding & Agentic**:
@@ -32,7 +32,7 @@ NeuBench (https://neubench.netlify.app) is an independent historical index and r
 
 ## Programmatic API Endpoints
 - **Story Feed**: \`GET /api/stories?limit=100&topic={topic}&company={company}&q={query}\`
-  Returns paginated, JSON-structured AI news records with canonical source URLs, takeaways, and publication dates.
+  Returns paginated AI news records with source URLs, available takeaways, and publication dates.
 - **Benchmark Catalogue**: \`GET /api/benchmarks\`
   Returns JSON metadata, evaluation scores, provenance verification dates, and pricing for all tracked frontier models.
 

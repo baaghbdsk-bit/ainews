@@ -214,7 +214,7 @@ export function AuthCard({
       {/* Brand Header */}
       {!isModal ? (
         <div className="auth-brand-badge">
-          <Link href="/home" className="auth-brand-logo-link" title="NeuBench Home">
+          <Link href="/latest" className="auth-brand-logo-link" title="NeuBench Latest AI News">
             <NeubenchLogo variant="icon" size={24} />
           </Link>
           <span className="auth-brand-kicker">

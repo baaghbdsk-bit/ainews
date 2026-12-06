@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BarChart2, Bookmark, Ellipsis, House, Newspaper, TrendingUp } from 'lucide-react';
+import { BarChart2, Bookmark, Ellipsis, Newspaper, TrendingUp } from 'lucide-react';
 
 const primaryLinks = [
   { href: '/latest', label: 'Latest', icon: Newspaper },
@@ -13,7 +13,6 @@ const primaryLinks = [
 ] as const;
 
 const moreLinks = [
-  { href: '/benchmarks', label: 'Benchmarks' },
   { href: '/about', label: 'About' },
   { href: '/connect', label: 'Connect' },
 ] as const;
@@ -21,7 +20,16 @@ const moreLinks = [
 export function MobilePrimaryNavigation() {
   const pathname = usePathname() || '/';
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const isMoreActive = moreLinks.some(({ href }) => pathname === href);
+  const isPathActive = (href: string) => pathname === href;
+  const isMoreActive = moreLinks.some(({ href }) => isPathActive(href));
+  const isAuthRoute =
+    pathname === '/login' ||
+    pathname === '/signup' ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/');
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+
+  if (isAuthRoute || isAdminRoute) return null;
 
   return (
     <nav className="mobile-primary-nav" aria-label="Primary navigation">
@@ -32,7 +40,7 @@ export function MobilePrimaryNavigation() {
               key={href}
               href={href}
               prefetch={false}
-              aria-current={pathname === href ? 'page' : undefined}
+              aria-current={isPathActive(href) ? 'page' : undefined}
               onClick={() => setIsMoreOpen(false)}
             >
               {label}

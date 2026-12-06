@@ -714,8 +714,7 @@ body,
 .about-page,
 .admin-page,
 .ex-root,
-.ex-body,
-.hl-root {
+.ex-body {
   background-color: var(--bg) !important;
   background-image: none !important;
 }

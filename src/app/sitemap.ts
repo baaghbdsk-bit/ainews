@@ -8,16 +8,6 @@ const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://app.neubench.worke
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
     {
-      url: BASE_URL,
-      changeFrequency: 'hourly',
-      priority: 1.0,
-    },
-    {
-      url: `${BASE_URL}/home`,
-      changeFrequency: 'hourly',
-      priority: 1.0,
-    },
-    {
       url: `${BASE_URL}/latest`,
       changeFrequency: 'hourly',
       priority: 0.95,

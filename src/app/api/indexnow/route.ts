@@ -6,14 +6,12 @@ export async function GET() {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://app.neubench.workers.dev';
 
   const coreUrls = [
-    `${siteUrl}/`,
     `${siteUrl}/explore`,
     `${siteUrl}/latest`,
     `${siteUrl}/trending`,
     `${siteUrl}/benchmarks`,
     `${siteUrl}/about`,
     `${siteUrl}/feedback`,
-    `${siteUrl}/home`,
     `${siteUrl}/rss.xml`,
     `${siteUrl}/feed.xml`,
   ];

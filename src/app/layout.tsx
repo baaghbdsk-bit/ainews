@@ -22,17 +22,17 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://app.neubench.worker
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "NeuBench — The One-Stop AI News Platform | Real-Time AI News & Radar",
-    template: "%s | NeuBench — The One-Stop AI News Platform",
+    default: "NeuBench — AI News, Research & Model Benchmarks",
+    template: "%s | NeuBench",
   },
   description:
-    "Your one-stop destination for real-time AI news, breakthroughs, frontier research, and model releases. Curating the pulse of artificial intelligence from OpenAI, Anthropic, Google DeepMind, Meta, and top labs in a single unified feed — never browse 10 different sites again.",
+    "Explore AI research, product updates, model releases, and policy developments in a searchable timeline with benchmark comparisons and source links.",
   keywords: [
     "AI news",
     "one stop AI news",
     "artificial intelligence news",
     "latest AI news",
-    "real-time AI news",
+    "AI news timeline",
     "daily AI news",
     "AI breakthroughs",
     "frontier AI news",
@@ -60,19 +60,19 @@ export const metadata: Metadata = {
     apple: [{ url: "/icon.svg?v=5" }],
   },
   openGraph: {
-    title: "NeuBench — The One-Stop AI News Platform",
+    title: "NeuBench — AI News, Research & Model Benchmarks",
     description:
-      "All artificial intelligence news, breakthroughs, research, and model releases in one live feed. Never miss an AI shift — no need to check 10 different sites.",
+      "Explore AI research, product updates, model releases, and policy developments in a searchable timeline with benchmark comparisons and source links.",
     url: siteUrl,
-    siteName: "NeuBench — One-Stop AI News",
+    siteName: "NeuBench",
     locale: "en_US",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "NeuBench — The One-Stop AI News Platform",
+    title: "NeuBench — AI News, Research & Model Benchmarks",
     description:
-      "All AI news, breakthroughs, and frontier releases in a single live feed. Don't go to 10 places — get the living pulse of AI in one place.",
+      "Browse AI research, product updates, model releases, policy developments, and benchmark comparisons in one searchable timeline.",
   },
   robots: {
     index: true,
@@ -100,7 +100,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <link
           rel="alternate"
           type="application/rss+xml"
-          title="NeuBench — Real-Time AI News & Intelligence Radar"
+          title="NeuBench — AI News, Research & Model Benchmarks"
           href="/rss.xml"
         />
         <script
@@ -116,7 +116,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   "url": siteUrl,
                   "logo": `${siteUrl}/neubench-logo.svg`,
                   "description":
-                    "NeuBench is the world's real-time one-stop AI news platform and intelligence observatory, aggregating, categorizing, and delivering verified dispatches across artificial intelligence research, products, models, and industry shifts in a single unified feed.",
+                    "NeuBench organizes AI research, product updates, model releases, and policy developments in a searchable timeline with source links and benchmark comparisons.",
                   "knowsAbout": [
                     "Artificial Intelligence",
                     "AI News",

@@ -22,13 +22,15 @@ interface SavedStoriesResult {
 const EMPTY_STORIES: TimelineStoryDisplay[] = [];
 
 export function SavedStoriesView() {
-  const [bookmarks] = useBookmarks();
+  const [bookmarks, , replaceBookmarks] = useBookmarks();
   const { status: authStatus } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompany, setSelectedCompany] = useState('all');
   const [selectedTopic, setSelectedTopic] = useState('all');
   const [retryCount, setRetryCount] = useState(0);
   const [result, setResult] = useState<SavedStoriesResult | null>(null);
+  const [isRemovingUnavailable, setIsRemovingUnavailable] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const slugsKey = useMemo(() => [...bookmarks].sort().join('\n'), [bookmarks]);
 
   useEffect(() => {
@@ -73,6 +75,11 @@ export function SavedStoriesView() {
   const currentResult = result?.key === slugsKey ? result : null;
   const isLoading = authStatus === 'loading' || (Boolean(slugsKey) && currentResult === null);
   const stories = currentResult?.stories ?? EMPTY_STORIES;
+  const unavailableSlugs = useMemo(() => {
+    if (!currentResult || currentResult.error) return [];
+    const available = new Set(stories.map((story) => story.slug));
+    return [...bookmarks].filter((slug) => !available.has(slug));
+  }, [bookmarks, currentResult, stories]);
   const savedStories = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return stories.filter((story) => {
@@ -100,6 +107,34 @@ export function SavedStoriesView() {
     () => [...new Set(stories.map((story) => story.topic).filter((topic): topic is NonNullable<typeof topic> => topic != null))].sort(),
     [stories],
   );
+
+  async function removeUnavailableStories() {
+    if (unavailableSlugs.length === 0 || isRemovingUnavailable) return;
+    setIsRemovingUnavailable(true);
+    setRemoveError(null);
+    try {
+      if (authStatus === 'signed-in') {
+        const response = await fetch('/api/bookmarks', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slugs: unavailableSlugs }),
+        });
+        if (!response.ok) {
+          throw new Error(`Failed to remove unavailable stories (${response.status}).`);
+        }
+      }
+
+      const next = new Set(bookmarks);
+      unavailableSlugs.forEach((slug) => next.delete(slug));
+      replaceBookmarks(next);
+    } catch (error: unknown) {
+      setRemoveError(
+        error instanceof Error ? error.message : 'Failed to remove unavailable stories.',
+      );
+    } finally {
+      setIsRemovingUnavailable(false);
+    }
+  }
 
   return (
     <main className="ex-body saved-stories-page">
@@ -163,14 +198,41 @@ export function SavedStoriesView() {
         ) : savedStories.length === 0 ? (
           <div className="ex-empty" style={{ margin: '40px auto' }}>
             <Bookmark size={40} style={{ opacity: 0.4, marginBottom: 14 }} />
-            <h2>{bookmarks.size === 0 ? 'Your Saved Dossier is Empty' : 'No saved stories match these filters'}</h2>
+            <h2>
+              {bookmarks.size === 0
+                ? 'Your Saved Dossier is Empty'
+                : unavailableSlugs.length > 0
+                  ? 'Some saved stories are unavailable'
+                  : 'No saved stories match these filters'}
+            </h2>
             <p style={{ color: 'var(--muted)', maxWidth: 440, margin: '8px auto 20px' }}>
-              Stories you bookmark appear here for quick access across your research sessions.
+              {bookmarks.size === 0
+                ? 'Stories you bookmark appear here for quick access across your research sessions.'
+                : unavailableSlugs.length > 0
+                  ? `${unavailableSlugs.length} saved ${unavailableSlugs.length === 1 ? 'story is' : 'stories are'} no longer available. You can remove ${unavailableSlugs.length === 1 ? 'it' : 'them'} from your saved list.`
+                  : 'Try changing your company, topic, or search filters to find a saved story.'}
             </p>
-            <Link href="/latest" className="ex-btn-primary">
-              <Sparkles size={14} />
-              <span>Browse Latest News</span>
-            </Link>
+            <div className="ex-empty-actions">
+              {unavailableSlugs.length > 0 && (
+                <button
+                  type="button"
+                  className="ex-btn-primary"
+                  onClick={removeUnavailableStories}
+                  disabled={isRemovingUnavailable}
+                >
+                  {isRemovingUnavailable ? 'Removing…' : 'Remove unavailable stories'}
+                </button>
+              )}
+              <Link href="/latest" className="ex-btn-primary">
+                <Sparkles size={14} />
+                <span>Browse Latest News</span>
+              </Link>
+            </div>
+            {removeError && (
+              <p className="saved-stories-cleanup-error" role="alert">
+                {removeError}
+              </p>
+            )}
           </div>
         ) : (
           <div className="ex-timeline-panels-list" aria-label="Saved AI Dispatches">

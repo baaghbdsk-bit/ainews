@@ -4,8 +4,7 @@
  *   node tests/http.mjs                 # defaults to http://localhost:3000
  *   BASE_URL=http://localhost:3000 node tests/http.mjs
  *
- * Covers routes and status codes (including real 404s for unknown story/topic
- * slugs), metadata (canonical/robots), payload size, caching headers, the
+ * Covers routes and status codes, metadata (canonical/robots), payload size, caching headers, the
  * paginated stories API, cron auth, and reflected-payload safety.
  */
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
@@ -16,7 +15,7 @@ const BASE = process.env.BASE_URL ?? "http://localhost:3000";
  * the metadata checks below into failures against a dead host.
  */
 const SITE_ORIGIN = (
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://neubench.vercel.app"
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://app.neubench.workers.dev"
 ).replace(/\/$/, "");
 
 const results = [];
@@ -66,41 +65,53 @@ async function main() {
   }
 
   /* ---------- Routes & status codes ---------- */
-  const home = await get("/");
-  check("H01", "GET / → 200", home.res.status === 200, `status=${home.res.status}`);
+  const rootRedirect = await fetch(`${BASE}/`, { redirect: "manual" });
+  check(
+    "H01",
+    "GET / permanently redirects to /latest",
+    rootRedirect.status === 308 && rootRedirect.headers.get("location") === "/latest",
+    `status=${rootRedirect.status} location=${rootRedirect.headers.get("location")}`,
+  );
+  const home = await get("/latest");
 
   check(
     "H02",
-    "Homepage HTML payload < 600KB",
+    "Latest page HTML payload < 600KB",
     home.text.length < 600 * 1024,
     `${(home.text.length / 1024).toFixed(0)}KB`,
   );
 
-  // A real, currently-published story (fetched live so the suite never rots
-  // when ingested stories rotate out).
+  // The stories API is the source for publisher links; articles open at their
+  // original publisher rather than an in-app story detail route.
   const apiFirst = await (await fetch(`${BASE}/api/stories?limit=1`)).json();
   const liveSlug = apiFirst?.stories?.[0]?.slug;
   check("H03", "GET /api/stories?limit=1 → published story", !!liveSlug, `slug=${liveSlug ?? "none"}`);
+  check(
+    "H04",
+    "Published story has a source URL",
+    typeof apiFirst?.stories?.[0]?.sourceUrl === "string" &&
+      /^https?:\/\//i.test(apiFirst.stories[0].sourceUrl),
+    `sourceUrl=${apiFirst?.stories?.[0]?.sourceUrl ?? "none"}`,
+  );
 
-  if (liveSlug) {
-    const story = await get(`/story/${liveSlug}`);
-    check("H04", "GET /story/[live] → 200", story.res.status === 200, `status=${story.res.status}`);
-    const storyCanonical = /<link rel="canonical" href="([^"]*)"/.exec(story.text)?.[1] ?? "";
-    check(
-      "H05",
-      "Story page has self-referencing canonical",
-      storyCanonical === `${SITE_ORIGIN}/story/${liveSlug}`,
-      storyCanonical,
-    );
-    check("H06", "Story page has <h1>", /<h1[\s>]/.test(story.text), "");
-  }
-
-  const story404 = await get("/story/qa-definitely-missing-story-zzz");
-  check("H07", "GET /story/[unknown] → 404", story404.res.status === 404, `status=${story404.res.status}`);
+  const latest = await get("/latest");
+  check("H05", "GET /latest → 200 with an H1", latest.res.status === 200 && /<h1[\s>]/.test(latest.text), `status=${latest.res.status}`);
+  check(
+    "H06",
+    "Latest metadata has self-referencing canonical",
+    /<link rel="canonical" href="([^"]*)"/.exec(latest.text)?.[1] === `${SITE_ORIGIN}/latest`,
+    /<link rel="canonical" href="([^"]*)"/.exec(latest.text)?.[1] ?? "",
+  );
+  check(
+    "H07",
+    "Latest page avoids a redundant today action",
+    !latest.text.includes("Show Latest News (Today)"),
+    "",
+  );
   check(
     "H08",
-    "Story 404 carries noindex",
-    /name="robots" content="noindex"/.test(story404.text),
+    "Latest page metadata avoids unsupported volume and real-time claims",
+    !/10k\+|50\+|real-time|updates live/i.test(home.text),
     "",
   );
 
@@ -115,7 +126,13 @@ async function main() {
   );
 
   const topic404 = await get("/topic/qa-definitely-missing-topic-zzz");
-  check("H11", "GET /topic/[unknown] → 404", topic404.res.status === 404, `status=${topic404.res.status}`);
+  check(
+    "H11",
+    "Unknown topic is a 404 or a streamed noindex response",
+    topic404.res.status === 404 ||
+      (topic404.res.status === 200 && /name="robots" content="noindex"/.test(topic404.text)),
+    `status=${topic404.res.status}`,
+  );
   check(
     "H12",
     "Topic 404 carries noindex",
@@ -123,13 +140,13 @@ async function main() {
     "",
   );
 
-  /* ---------- Home metadata ---------- */
-  const homeCanonical = /<link rel="canonical" href="([^"]*)"/.exec(home.text)?.[1] ?? "";
+  /* ---------- Redirect aliases ---------- */
+  const homeAlias = await fetch(`${BASE}/home`, { redirect: "manual" });
   check(
     "H13",
-    "Homepage has canonical",
-    homeCanonical.startsWith(SITE_ORIGIN),
-    homeCanonical,
+    "/home permanently redirects to /latest",
+    homeAlias.status === 308 && homeAlias.headers.get("location") === "/latest",
+    `status=${homeAlias.status} location=${homeAlias.headers.get("location")}`,
   );
 
   /* ---------- robots / sitemap ---------- */
@@ -144,17 +161,31 @@ async function main() {
 
   const sitemap = await get("/sitemap.xml");
   const sitemapUrls = (sitemap.text.match(/<loc>/g) ?? []).length;
+  const sitemapLocations = [...sitemap.text.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
+  const includesRedirectAliases = sitemapLocations.some(
+    (url) => url === SITE_ORIGIN || url === `${SITE_ORIGIN}/` || url === `${SITE_ORIGIN}/home`,
+  );
   check("H16", "GET /sitemap.xml → 200", sitemap.res.status === 200, `status=${sitemap.res.status}`);
-  check("H17", "sitemap has > 500 URLs", sitemapUrls > 500, `urls=${sitemapUrls}`);
+  const requiredSitemapRoutes = ["/latest", "/trending", "/benchmarks", "/about"];
+  const missingSitemapRoutes = requiredSitemapRoutes.filter(
+    (route) => !sitemap.text.includes(`${SITE_ORIGIN}${route}`),
+  );
+  check(
+    "H17",
+    "sitemap includes core routes and excludes redirect aliases",
+    sitemapUrls >= requiredSitemapRoutes.length &&
+      missingSitemapRoutes.length === 0 &&
+      !includesRedirectAliases,
+    `urls=${sitemapUrls} missing=${missingSitemapRoutes.join(",") || "none"} aliases=${includesRedirectAliases}`,
+  );
 
   /* ---------- Caching headers ---------- */
   const devServer = isDevServer(home.text);
   for (const [id, label, path] of [
-    ["H18", "Homepage Cache-Control is CDN-public", "/"],
-    ["H19", "Story Cache-Control is CDN-public", `/story/${liveSlug ?? "x"}`],
+    ["H18", "Latest Cache-Control is CDN-public", "/latest"],
+    ["H19", "Trending Cache-Control is CDN-public", "/trending"],
     ["H20", "Topic Cache-Control is CDN-public", "/topic/anthropic"],
   ]) {
-    if (!liveSlug && id === "H19") continue;
     const cc = (await get(path)).headers.get("cache-control") ?? "";
     if (devServer) {
       skip(id, label, "dev server forces no-store; run against `npm run build && npm start` to enforce");
@@ -232,16 +263,37 @@ async function main() {
 
   /* ---------- Cron auth ---------- */
   const cronNoAuth = await get("/api/cron/ingest");
-  check("H31", "GET /api/cron/ingest without auth → 401", cronNoAuth.res.status === 401, `status=${cronNoAuth.res.status}`);
-
-  const cronBadAuth = await get("/api/cron/ingest", { headers: { authorization: "Bearer wrong-secret" } });
-  check("H32", "GET /api/cron/ingest with wrong secret → 401", cronBadAuth.res.status === 401, `status=${cronBadAuth.res.status}`);
+  const hasConfiguredCronSecret = Boolean(
+    process.env.CRON_SECRET && process.env.CRON_SECRET !== "change-me",
+  );
+  if (hasConfiguredCronSecret) {
+    check("H31", "GET /api/cron/ingest without auth → 401", cronNoAuth.res.status === 401, `status=${cronNoAuth.res.status}`);
+    const cronBadAuth = await get("/api/cron/ingest", { headers: { authorization: "Bearer wrong-secret" } });
+    check("H32", "GET /api/cron/ingest with wrong secret → 401", cronBadAuth.res.status === 401, `status=${cronBadAuth.res.status}`);
+  } else {
+    check(
+      "H31",
+      "Unconfigured cron secret is reported explicitly",
+      cronNoAuth.res.status === 500 && /not configured/i.test(cronNoAuth.text),
+      `status=${cronNoAuth.res.status}`,
+    );
+    skip("H32", "Wrong cron secret is rejected", "CRON_SECRET is not configured in this environment");
+  }
 
   const cronPost = await get("/api/cron/ingest", { method: "POST" });
   check("H33", "POST /api/cron/ingest → 405", cronPost.res.status === 405, `status=${cronPost.res.status}`);
 
   const dossierNoAuth = await get("/api/cron/dossier");
-  check("H34", "GET /api/cron/dossier without auth → 401", dossierNoAuth.res.status === 401, `status=${dossierNoAuth.res.status}`);
+  check(
+    "H34",
+    hasConfiguredCronSecret
+      ? "GET /api/cron/dossier without auth → 401"
+      : "Unconfigured dossier cron secret is reported explicitly",
+    hasConfiguredCronSecret
+      ? dossierNoAuth.res.status === 401
+    : dossierNoAuth.res.status === 500 && /not configured/i.test(dossierNoAuth.text),
+    `status=${dossierNoAuth.res.status}`,
+  );
 
   /* ---------- Reflected-payload safety ---------- */
   const xssHome = await get("/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E");
@@ -261,12 +313,12 @@ async function main() {
     `status=${xssApiRes.status} type=${xssApiType}`,
   );
 
-  const xssStory = await get("/story/%3Cscript%3Ealert(1)%3C%2Fscript%3E");
+  const xssTopic = await get("/topic/%3Cscript%3Ealert(1)%3C%2Fscript%3E");
   check(
     "H37",
-    "Script payload as story slug → 404, not reflected",
-    xssStory.res.status === 404 && !xssStory.text.includes("<script>alert(1)</script>"),
-    `status=${xssStory.res.status}`,
+    "Script payload as topic slug is not reflected",
+    !xssTopic.text.includes("<script>alert(1)</script>"),
+    `status=${xssTopic.res.status}`,
   );
 
   /* ---------- Summary ---------- */

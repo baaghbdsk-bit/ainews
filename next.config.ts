@@ -9,6 +9,15 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  async redirects() {
+    return [
+      {
+        source: '/home',
+        destination: '/latest',
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     // Public, anonymous content only: the browser revalidates (max-age=0) while
     // the CDN may serve cached HTML/RSC for 10 minutes. Listed explicitly so

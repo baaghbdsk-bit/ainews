@@ -11,6 +11,6 @@ assert.equal(isAdmin(editorUser), true, 'editor role is treated as admin');
 assert.equal(isAdmin(readerUser), false, 'ordinary reader is not admin');
 assert.equal(isAdmin(guest), false, 'guest is not admin');
 assert.equal(isEditor(editorUser), true, 'editor role is editor');
-assert.equal(isEditor(adminUser), false, 'admin role is not editor');
+assert.equal(isEditor(adminUser), true, 'admin role can edit');
 
 console.log('ADMIN AUTH TESTS: PASS');

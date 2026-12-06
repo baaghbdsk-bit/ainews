@@ -129,7 +129,7 @@ export default async function ModelComparisonPage({ params }: ComparisonPageProp
       <div className="comparison-container">
         {/* Breadcrumb Navigation */}
         <nav className="comparison-breadcrumbs" aria-label="Breadcrumb">
-          <Link href="/home">Home</Link>
+          <Link href="/latest">Latest AI News</Link>
           <span className="sep">/</span>
           <Link href="/benchmarks">Benchmarks</Link>
           <span className="sep">/</span>

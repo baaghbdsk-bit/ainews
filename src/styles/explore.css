@@ -1153,6 +1153,7 @@
   gap: 8px;
   background: var(--accent);
   color: var(--on-accent);
+  min-height: 44px;
   padding: 10px 20px;
   border-radius: 999px;
   font-size: 13px;
@@ -1204,6 +1205,40 @@
   color: var(--muted);
 }
 
+.ex-page-heading {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 18px 20px 0;
+}
+
+.ex-page-heading h1 {
+  margin: 0;
+  color: var(--fg);
+  font-size: clamp(1.55rem, 3vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.ex-page-heading p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.ex-empty-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.saved-stories-cleanup-error {
+  color: #f87171 !important;
+}
+
 .ex-empty h3 {
   font-family: "Iowan Old Style", "Source Serif 4", "Palatino Linotype", Georgia, serif;
   font-size: 22px;
@@ -1216,6 +1251,60 @@
   margin: 0 auto;
   font-size: 14px;
   line-height: 1.6;
+}
+
+.ex-trending-empty {
+  margin: 24px auto 0;
+  padding: 32px 20px 20px;
+}
+
+.ex-trending-empty > svg {
+  display: block;
+  margin: 0 auto 10px;
+}
+
+.ex-trending-empty .ex-btn-primary {
+  margin-top: 14px;
+}
+
+@media (max-width: 600px) {
+  .ex-page-heading {
+    padding: 14px 14px 0;
+  }
+
+  .ex-page-heading h1 {
+    font-size: 1.55rem;
+  }
+
+  .ex-page-heading p {
+    margin-top: 5px;
+    font-size: 0.84rem;
+  }
+
+  .ex-empty {
+    padding: 36px 16px;
+  }
+
+  .ex-empty h3 {
+    font-size: 20px;
+  }
+
+  .ex-trending-empty {
+    margin-top: 12px;
+    padding: 18px 12px 12px;
+  }
+
+  .ex-trending-empty h3 {
+    font-size: 20px;
+  }
+
+  .ex-trending-empty p {
+    line-height: 1.45;
+  }
+
+  .ex-trending-empty .ex-btn-primary {
+    margin-top: 12px;
+  }
 }
 
 /* ============================================================
@@ -4285,6 +4374,10 @@
     display: none;
   }
 
+  .ex-subtoolbar-center.is-trending {
+    display: none;
+  }
+
   .ex-subtoolbar-center .ex-feed-tab-btn {
     flex: 1 1 0;
     min-width: 0;
@@ -4649,7 +4742,7 @@
   .ex-mobile-top-actions .ex-mobile-search-toggle {
     width: 44px;
     min-width: 44px;
-    height: 44px;
+    height: 46px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -4732,7 +4825,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 38px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    flex: 0 0 44px;
     border: 0;
     background: transparent;
     color: var(--muted);
@@ -4809,7 +4906,7 @@
 /* Very small phones: keep the date capsule + Filters on one comfortable row. */
 @media (max-width: 400px) {
   .ex-mobile-date-nav {
-    width: 32px;
+    width: 44px;
   }
 
   .ex-mobile-date-value {

@@ -2168,8 +2168,10 @@
   }
 
   .views-segmented-control {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
-    overflow-x: auto;
+    overflow: visible;
   }
 }
 
@@ -3137,6 +3139,7 @@
 
   .view-tab-btn {
     justify-content: center;
+    min-height: 44px;
     padding: 7px 8px;
     font-size: 11.5px;
   }
@@ -3331,3 +3334,36 @@
 .bullet-math { background: #FBBF24; }
 .bullet-livecode { background: #34D399; }
 .bullet-pricing { background: #94A3B8; }
+
+@media (max-width: 640px) {
+  .bench-custom-hero {
+    gap: 10px;
+    padding: 18px 4px 0;
+  }
+
+  .bench-custom-kicker {
+    padding: 4px 10px;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+  }
+
+  .bench-custom-title {
+    font-size: clamp(28px, 8.5vw, 36px);
+    line-height: 1.12;
+  }
+
+  .bench-custom-lede {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .bench-custom-tags {
+    gap: 6px;
+    margin-top: 0;
+  }
+
+  .bench-custom-tag {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+}

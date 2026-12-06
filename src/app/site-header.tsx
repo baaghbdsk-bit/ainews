@@ -7,7 +7,6 @@ import { AccountButton } from "@/components/auth/account-button";
 
 function GlobalNavLinks() {
   const pathname = usePathname() || "";
-  const isHomeActive = pathname === "/home" || pathname === "/";
   const isLatestActive = pathname === "/latest" || pathname === "/explore";
   const isTrendingActive = pathname === "/trending";
   const isSavedActive = pathname === "/saved";
@@ -17,14 +16,6 @@ function GlobalNavLinks() {
 
   return (
     <nav className="global-nav" aria-label="Primary navigation">
-      <Link
-        className={`global-nav-link ${isHomeActive ? "active" : ""}`}
-        aria-current={isHomeActive ? "page" : undefined}
-        href="/home"
-        prefetch={false}
-      >
-        Home
-      </Link>
       <Link
         className={`global-nav-link ${isLatestActive ? "active" : ""}`}
         aria-current={isLatestActive ? "page" : undefined}
@@ -92,7 +83,7 @@ export function SiteHeader({
 }) {
   return (
     <header className={`topbar archive-topbar${className ? ` ${className}` : ""}`}>
-      <Link className="wordmark" href="/home" aria-label="NEUBENCH, home" title="NEUBENCH home">
+      <Link className="wordmark" href="/latest" aria-label="NEUBENCH, latest AI news" title="NEUBENCH latest AI news">
         <NeubenchLogo variant="icon" size={28} />
       </Link>
       <GlobalNavLinks />

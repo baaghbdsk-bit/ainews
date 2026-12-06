@@ -14,8 +14,6 @@ export default function LoginPage() {
         <AuthCard initialMode="signin" isModal={false} />
       </div>
       <nav className="auth-page-footer-nav" aria-label="Auth page navigation">
-        <Link href="/home" className="auth-page-footer-link">Home</Link>
-        <span>•</span>
         <Link href="/latest" className="auth-page-footer-link">Latest AI News</Link>
         <span>•</span>
         <Link href="/benchmarks" className="auth-page-footer-link">Benchmarks</Link>

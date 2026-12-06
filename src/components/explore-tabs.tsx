@@ -22,7 +22,6 @@ import {
   extractImpactChips,
 } from '@/lib/editorial-overview';
 import {
-  Home,
   ChevronLeft,
   ChevronRight,
   ChevronDown,
@@ -81,6 +80,94 @@ const SUPABASE_ANON_KEY =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0ZWlsZGRnZHNwZWR3cG1qZWZhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE4MjIxNjAsImV4cCI6MjEwNzM5ODE2MH0.N-2qmOoZWf9ToQ2ZBT5w5C_GeASd8gOQzSmviwbzJUc';
 
+const TIMELINE_TOPICS = [
+  'Models',
+  'Products',
+  'Business',
+  'Research',
+  'Policy',
+  'Dev Tools & Infra',
+] as const satisfies readonly TimelineStoryDisplay['topic'][];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTimelineTopic(value: unknown): value is TimelineStoryDisplay['topic'] {
+  return typeof value === 'string' && TIMELINE_TOPICS.some((topic) => topic === value);
+}
+
+function isTimelineStoryDisplay(value: unknown): value is TimelineStoryDisplay {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === 'string' &&
+    typeof value.slug === 'string' &&
+    typeof value.title === 'string' &&
+    typeof value.summary === 'string' &&
+    typeof value.significance === 'string' &&
+    typeof value.source === 'string' &&
+    typeof value.sourceUrl === 'string' &&
+    isTimelineTopic(value.topic) &&
+    typeof value.date === 'string' &&
+    typeof value.day === 'string' &&
+    typeof value.month === 'string' &&
+    typeof value.year === 'string' &&
+    typeof value.color === 'string'
+  );
+}
+
+function mapDirectStory(row: unknown, fallbackDate: string): TimelineStoryDisplay | null {
+  if (!isRecord(row)) return null;
+
+  const slug = typeof row.slug === 'string' ? row.slug : '';
+  const date = typeof row.event_date === 'string' ? row.event_date : fallbackDate;
+  const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const monthIndex = dateParts ? Number(dateParts[2]) - 1 : -1;
+  const topic = isTimelineTopic(row.topic) ? row.topic : null;
+  if (!slug || !dateParts || !MONTHS[monthIndex] || !topic) return null;
+  if (
+    typeof row.title !== 'string' ||
+    typeof row.source !== 'string' ||
+    typeof row.source_url !== 'string'
+  ) {
+    return null;
+  }
+
+  const summary =
+    typeof row.summary === 'string'
+      ? row.summary
+      : typeof row.deck === 'string'
+        ? row.deck
+        : '';
+  const story: TimelineStoryDisplay = {
+    id: typeof row.id === 'string' ? row.id : slug,
+    slug,
+    title: row.title,
+    summary,
+    significance: typeof row.significance === 'string' ? row.significance : '',
+    source: row.source,
+    sourceUrl: row.source_url,
+    company:
+      typeof row.company === 'string'
+        ? row.company
+        : extractCompany({ title: row.title, summary, source: row.source }),
+    imageUrl: typeof row.image_url === 'string' ? row.image_url : null,
+    deck: typeof row.deck === 'string' ? row.deck : null,
+    keyPoints: Array.isArray(row.key_points)
+      ? row.key_points.filter((point): point is string => typeof point === 'string')
+      : null,
+    whyItMatters: typeof row.why_it_matters === 'string' ? row.why_it_matters : null,
+    topic,
+    date,
+    day: String(Number(dateParts[3])),
+    month: MONTHS[monthIndex].name,
+    year: dateParts[1],
+    color: colorForTopic(topic),
+    upvoteCount: 0,
+  };
+  return isTimelineStoryDisplay(story) ? story : null;
+}
+
 async function fetchDirectFromSupabase(dateStr: string, limit = 50): Promise<TimelineStoryDisplay[]> {
   try {
     const cols =
@@ -93,34 +180,11 @@ async function fetchDirectFromSupabase(dateStr: string, limit = 50): Promise<Tim
       },
     });
     if (!res.ok) return [];
-    const rows = await res.json();
+    const rows: unknown = await res.json();
     if (!Array.isArray(rows)) return [];
-    return rows.map((r: any) => {
-      const [year, month, day] = (r.event_date || dateStr).split('-');
-      const mIdx = parseInt(month, 10) - 1;
-      const mName = MONTHS[mIdx]?.name || 'Nov';
-      return {
-        id: r.id || r.slug,
-        slug: r.slug,
-        title: r.title,
-        summary: r.summary || r.deck || '',
-        significance: r.significance,
-        source: r.source,
-        sourceUrl: r.source_url,
-        company: r.company || extractCompany({ title: r.title, summary: r.summary, source: r.source }),
-        imageUrl: r.image_url || null,
-        deck: r.deck || null,
-        keyPoints: r.key_points || null,
-        whyItMatters: r.why_it_matters || null,
-        topic: r.topic || 'Products',
-        date: r.event_date || dateStr,
-        day: (day || '1').replace(/^0/, ''),
-        month: mName,
-        year: year || '2026',
-        color: colorForTopic(r.topic || 'Products'),
-        upvoteCount: 0,
-      };
-    });
+    return rows
+      .map((row) => mapDirectStory(row, dateStr))
+      .filter((story): story is TimelineStoryDisplay => story !== null);
   } catch (err) {
     console.warn('Client Supabase direct fetch failed:', err);
     return [];
@@ -412,6 +476,11 @@ export function ExploreTabs({
   const attemptedFetchRef = useRef<Set<string>>(new Set());
   const pendingFetchRef = useRef<Set<string>>(new Set());
   const activeFetchKeyRef = useRef<string | null>(null);
+  const [trendingFeedStories, setTrendingFeedStories] = useState(stories);
+  const [trendingFetchStatus, setTrendingFetchStatus] = useState<'loading' | 'ready' | 'error'>(
+    view === 'trending' && stories.length === 0 ? 'loading' : 'ready',
+  );
+  const [trendingRetryCount, setTrendingRetryCount] = useState(0);
 
   // The Two-Tab Option: 'highlight' vs 'all' (Default: 'highlight')
   const [feedMode, setFeedMode] = useState<'highlight' | 'all'>('highlight');
@@ -441,6 +510,46 @@ export function ExploreTabs({
     setValue(value);
     setVisibleAllFeedCount(10);
   };
+
+  useEffect(() => {
+    if (view !== 'trending' || stories.length > 0) return;
+
+    const controller = new AbortController();
+
+    const loadTrendingStories = async () => {
+      try {
+        const response = await fetch('/api/stories?limit=200', { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`Trending stories request failed with status ${response.status}`);
+        }
+
+        const payload: unknown = await response.json();
+        if (
+          typeof payload !== 'object' ||
+          payload === null ||
+          !('stories' in payload) ||
+          !Array.isArray(payload.stories)
+        ) {
+          throw new Error('Trending stories response did not contain a stories list');
+        }
+
+        const validStories = payload.stories.filter(isTimelineStoryDisplay);
+        if (validStories.length !== payload.stories.length) {
+          throw new Error('Trending stories response contained invalid story records');
+        }
+
+        setTrendingFeedStories(validStories);
+        setTrendingFetchStatus('ready');
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error('Failed to load trending stories:', error);
+        setTrendingFetchStatus('error');
+      }
+    };
+
+    void loadTrendingStories();
+    return () => controller.abort();
+  }, [view, stories, trendingRetryCount]);
 
   // Close search when clicking outside if query is empty
   useEffect(() => {
@@ -743,6 +852,8 @@ export function ExploreTabs({
     selectedYear === defaultYear &&
     selectedMonth === defaultMonth &&
     String(selectedDay) === String(defaultDay);
+  const hasActiveFilters =
+    selectedTopic !== 'all' || selectedCompany !== 'all' || searchQuery.trim().length > 0;
 
   // Filter and rank stories for the current selected date
   const { allDayStories, highlightStories, displayedStories } = useMemo(() => {
@@ -814,7 +925,7 @@ export function ExploreTabs({
       highlightStories: highlights,
       displayedStories: displayed,
     };
-  }, [dateAllCache, dateHighlightsCache, selectedDateKey, isToday, stories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, searchQuery, feedMode]);
+  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, searchQuery, feedMode]);
 
   // Infinite scroll IntersectionObserver: loads 10 more items when reaching sentinel
   useEffect(() => {
@@ -962,7 +1073,7 @@ export function ExploreTabs({
     if (view !== 'trending') return [];
 
     // Filter ONLY voted stories FIRST: reduces 500 items down to the ~10-20 voted ones (<0.1ms)
-    const votedStories = stories.filter((s) => {
+    const votedStories = trendingFeedStories.filter((s) => {
       const userVoted = localVoteSlugs.has(s.slug);
       return ((s.upvoteCount ?? 0) + (userVoted ? 1 : 0)) >= 1;
     });
@@ -1015,7 +1126,7 @@ export function ExploreTabs({
       if (diff !== 0) return diff;
       return (b.id || '').localeCompare(a.id || '');
     });
-  }, [view, stories, weekBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
+  }, [view, trendingFeedStories, weekBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
 
   const renderFeedModeSwitcher = (className: string) => (
     <div className={`ex-feed-tab-switch ex-feed-mode-switcher ${className}`} role="tablist" aria-label="Feed mode">
@@ -1061,7 +1172,7 @@ export function ExploreTabs({
       <div className="ex-header-sticky">
         <header className="ex-top">
           <div className="ex-top-brand-row">
-            <Link href="/home" className="ex-brand" aria-label="NEUBENCH, home" title="NEUBENCH home">
+            <Link href="/latest" className="ex-brand" aria-label="NEUBENCH, latest AI news" title="NEUBENCH latest AI news">
               <span className="neubench-logo-e" aria-hidden="true" style={{ width: 26, height: 30, display: 'inline-flex' }}>
                 <svg viewBox="0 0 65 72" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
               <rect className="neubench-logo-bar neubench-logo-bar--blue" x="0" y="0" width="65" height="16" rx="8" fill="#22E6FF" />
@@ -1140,15 +1251,6 @@ export function ExploreTabs({
 
           <div className="ex-tabs-track-wrap">
             <nav className="ex-tabs" aria-label="Explorer sections">
-              <Link
-                href="/home"
-                className="ex-tab ex-tab-home"
-                title="Return to NeuBench Home"
-                prefetch={false}
-              >
-                <Home size={13} className="ex-tab-home-icon" />
-                <span>Home</span>
-              </Link>
               <Link
                 href="/latest"
                 prefetch={false}
@@ -1483,7 +1585,9 @@ export function ExploreTabs({
 
               <div className="ex-subtoolbar-controls">
               {/* Center: Contextual indicator / switcher */}
-              <div className={`ex-subtoolbar-center ${view === 'latest' ? 'is-feed-mode' : ''}`}>
+              <div
+                className={`ex-subtoolbar-center ${view === 'latest' ? 'is-feed-mode' : ''} ${view === 'trending' ? 'is-trending' : ''}`}
+              >
                 {view === 'latest' && (
                   renderFeedModeSwitcher('ex-subtoolbar-feed-switcher')
                 )}
@@ -1562,6 +1666,19 @@ export function ExploreTabs({
 
       {/* Main Body */}
       <main className="ex-body">
+        {view === 'latest' && (
+          <div className="ex-page-heading">
+            <h1>Latest AI News</h1>
+            <p>Recent launches, research, and developments from across AI.</p>
+          </div>
+        )}
+        {view === 'trending' && (
+          <div className="ex-page-heading">
+            <h1>Trending AI News</h1>
+            <p>Stories gaining community attention this week.</p>
+          </div>
+        )}
+
         {/* 1. LATEST VIEW: The Two-Tab Highlight vs All Feed */}
         {view === 'latest' && (
           <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
@@ -1576,14 +1693,40 @@ export function ExploreTabs({
             ) : feedMode === 'highlight' && highlightStories.length === 0 ? (
               <div className="ex-empty" style={{ margin: '40px auto' }}>
                 <Sparkles size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
-                <h3>No dispatches match your selection</h3>
+                <h3>
+                  {hasActiveFilters
+                    ? 'No dispatches match your filters'
+                    : isToday
+                      ? 'No dispatches yet today'
+                      : `No dispatches for ${selectedMonth} ${selectedDay}, ${selectedYear}`}
+                </h3>
                 <p>
-                  No stories found for {selectedMonth} {selectedDay}, {selectedYear} under this view.
+                  {hasActiveFilters
+                    ? 'Try another date or clear the company, topic, or search filters.'
+                    : isToday
+                      ? 'New stories will appear here as they are published.'
+                      : 'Try another date or return to today’s feed.'}
                 </p>
-                <button type="button" className="ex-btn-primary" onClick={handleGoToToday} style={{ marginTop: 14 }}>
-                  <Sparkles size={14} />
-                  <span>Show Latest News (Today)</span>
-                </button>
+                <div className="ex-empty-actions">
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      className="ex-btn-primary"
+                      onClick={() => {
+                        resetFeedBatch(setSelectedCompany, 'all');
+                        resetFeedBatch(setSelectedTopic, 'all');
+                        resetFeedBatch(setSearchQuery, '');
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                  {!isToday && (
+                    <button type="button" className="ex-btn-primary" onClick={handleGoToToday}>
+                      Return to today
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <>
@@ -1781,8 +1924,40 @@ export function ExploreTabs({
                     ) : allDayStories.length === 0 ? (
                       <div className="ex-empty" style={{ margin: '40px auto' }}>
                         <Sparkles size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
-                        <h3>No dispatches match your selection</h3>
-                        <p>No dispatches found for this date under current filters.</p>
+                        <h3>
+                          {hasActiveFilters
+                            ? 'No dispatches match your filters'
+                            : isToday
+                              ? 'No dispatches yet today'
+                              : `No dispatches for ${selectedMonth} ${selectedDay}, ${selectedYear}`}
+                        </h3>
+                        <p>
+                          {hasActiveFilters
+                            ? 'Try another date or clear the company, topic, or search filters.'
+                            : isToday
+                              ? 'New stories will appear here as they are published.'
+                              : 'Try another date or return to today’s feed.'}
+                        </p>
+                        <div className="ex-empty-actions">
+                          {hasActiveFilters && (
+                            <button
+                              type="button"
+                              className="ex-btn-primary"
+                              onClick={() => {
+                                resetFeedBatch(setSelectedCompany, 'all');
+                                resetFeedBatch(setSelectedTopic, 'all');
+                                resetFeedBatch(setSearchQuery, '');
+                              }}
+                            >
+                              Clear filters
+                            </button>
+                          )}
+                          {!isToday && (
+                            <button type="button" className="ex-btn-primary" onClick={handleGoToToday}>
+                              Return to today
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <>
@@ -1941,21 +2116,46 @@ export function ExploreTabs({
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--muted)' }}>
                 <span className="ex-weekly-indicator-badge">Resets Sunday 00:00</span>
-                <span>{trendingStories.length} dispatches this week</span>
+                <span aria-live="polite">
+                  {trendingFetchStatus === 'loading'
+                    ? 'Loading this week…'
+                    : trendingFetchStatus === 'error'
+                      ? 'Could not load this week'
+                      : `${trendingStories.length} dispatches this week`}
+                </span>
               </div>
             </div>
 
-            {trendingStories.length === 0 ? (
-              <div className="ex-empty" style={{ margin: '40px auto' }}>
-                <TrendingUp size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
+            {trendingFetchStatus === 'loading' ? (
+              <div className="ex-empty ex-trending-empty" role="status" aria-live="polite" aria-busy="true">
+                <NeubenchSpinner size={24} strokeWidth={4.5} />
+                <p>Loading this week&apos;s trending stories…</p>
+              </div>
+            ) : trendingFetchStatus === 'error' ? (
+              <div className="ex-empty ex-trending-empty" role="alert">
+                <h3>Trending stories could not load</h3>
+                <p>Check your connection, then try again.</p>
+                <button
+                  type="button"
+                  className="ex-btn-primary"
+                  onClick={() => {
+                    setTrendingFetchStatus('loading');
+                    setTrendingRetryCount((count) => count + 1);
+                  }}
+                >
+                  Try Again
+                </button>
+              </div>
+            ) : trendingStories.length === 0 ? (
+              <div className="ex-empty ex-trending-empty">
+                <TrendingUp size={24} style={{ opacity: 0.45 }} />
                 <h3>No trending dispatches this week</h3>
                 <p>
-                  No stories found for {weekRangeStr} matching your filters.
+                  Trending shows stories from this week after at least one community upvote. No stories meet that rule with the current filters.
                 </p>
-                <button type="button" className="ex-btn-primary" onClick={handleGoToToday} style={{ marginTop: 14 }}>
-                  <Sparkles size={14} />
-                  <span>Show Current Week</span>
-                </button>
+                <Link href="/latest" className="ex-btn-primary">
+                  Browse Latest Stories
+                </Link>
               </div>
             ) : (
 

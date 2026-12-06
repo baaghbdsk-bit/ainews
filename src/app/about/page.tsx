@@ -3,16 +3,16 @@ import { SiteHeader } from "@/app/site-header";
 import { AboutMainView } from "@/components/views-about";
 
 export const metadata: Metadata = {
-  title: "About NeuBench — The One-Stop AI News Platform",
+  title: "About NeuBench",
   description:
-    "NeuBench is the one-stop platform unifying artificial intelligence news, research breakthroughs, model architectures, and frontier evaluations in a single live timeline.",
+    "Learn how NeuBench organizes AI research, product updates, model releases, policy developments, and benchmark comparisons.",
   alternates: {
     canonical: "/about",
   },
   openGraph: {
-    title: "About NeuBench — The One-Stop AI News Platform",
+    title: "About NeuBench",
     description:
-      "A living index and real-time news radar documenting every pivotal release, breakthrough, and shift shaping the future of AI.",
+      "A searchable, date-based index of AI developments with source links and benchmark comparisons.",
     type: "website",
   },
 };
