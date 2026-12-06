@@ -428,7 +428,13 @@ export function ExploreTabs({
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
   const [openDropdown, setOpenDropdown] = useState<'day' | 'month' | 'year' | null>(null);
   const closeTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  // Mobile and desktop search UIs are rendered side by side (one hidden by CSS),
+  // so each needs its own wrapper/input ref. A single shared ref pointed at the
+  // hidden desktop wrapper, which made the click-outside handler close the
+  // search as soon as you clicked inside the visible mobile one.
+  const mobileSearchWrapRef = useRef<HTMLDivElement | null>(null);
+  const desktopSearchWrapRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetFeedBatch = <T,>(setValue: (value: T) => void, value: T) => {
@@ -439,18 +445,25 @@ export function ExploreTabs({
   // Close search when clicking outside if query is empty
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (
-        isSearchOpen &&
-        searchWrapRef.current &&
-        !searchWrapRef.current.contains(event.target as Node) &&
-        !searchQuery.trim()
-      ) {
+      const target = event.target as Node;
+      const insideMobile = mobileSearchWrapRef.current?.contains(target) ?? false;
+      const insideDesktop = desktopSearchWrapRef.current?.contains(target) ?? false;
+      if (isSearchOpen && !insideMobile && !insideDesktop && !searchQuery.trim()) {
         setIsSearchOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isSearchOpen, searchQuery]);
+
+  // Focus whichever search input is actually visible at the current width.
+  const focusSearchInput = () => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 1080) {
+      mobileSearchInputRef.current?.focus();
+    } else {
+      searchInputRef.current?.focus();
+    }
+  };
 
   // Global keyboard shortcut for search (Cmd+K / Ctrl+K)
   useEffect(() => {
@@ -459,7 +472,7 @@ export function ExploreTabs({
         e.preventDefault();
         setIsSearchOpen((prev) => {
           const next = !prev;
-          if (next) setTimeout(() => searchInputRef.current?.focus(), 60);
+          if (next) setTimeout(focusSearchInput, 60);
           return next;
         });
       } else if (e.key === 'Escape' && isSearchOpen) {
@@ -472,6 +485,9 @@ export function ExploreTabs({
   }, [isSearchOpen]);
 
   const handleMouseEnter = (type: 'day' | 'month' | 'year') => {
+    // Mobile / tablet: the date pickers are static — selection happens via the
+    // left/right day buttons (and the Today jump) instead of hover.
+    if (typeof window !== 'undefined' && window.innerWidth <= 1080) return;
     if (closeTimerRef.current) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -480,10 +496,19 @@ export function ExploreTabs({
   };
 
   const handleMouseLeave = () => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 1080) return;
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = setTimeout(() => {
       setOpenDropdown(null);
     }, 280);
+  };
+
+  // Mobile / tablet: date pickers are static and only steppable via the
+  // left/right day buttons (+ Today jump). No hover / tap-open affordance.
+  const canOpenPickers = () => typeof window !== 'undefined' && window.innerWidth > 1080;
+  const handlePickerTriggerClick = (type: 'day' | 'month' | 'year') => {
+    if (!canOpenPickers()) return;
+    setOpenDropdown((prev) => (prev === type ? null : type));
   };
 
   const daysInMonth = useMemo(() => {
@@ -1046,15 +1071,20 @@ export function ExploreTabs({
               </span>
             </Link>
 
+            {view === 'latest' && (
+              <div className="ex-mobile-feed-switcher">
+                {renderFeedModeSwitcher('ex-header-feed-switcher')}
+              </div>
+            )}
+
             <div className="ex-mobile-top-actions">
-              {view === 'latest' && renderFeedModeSwitcher('ex-header-feed-switcher')}
               <button
                 type="button"
                 className={`ex-mobile-search-toggle ${isSearchOpen ? 'is-active' : ''}`}
                 onClick={() => {
                   setIsSearchOpen(!isSearchOpen);
                   if (!isSearchOpen) {
-                    setTimeout(() => searchInputRef.current?.focus(), 50);
+                    setTimeout(focusSearchInput, 50);
                   }
                 }}
                 aria-label="Toggle search"
@@ -1066,10 +1096,10 @@ export function ExploreTabs({
           </div>
 
           {isSearchOpen && (
-            <div className="ex-mobile-header-search-bar" ref={searchWrapRef}>
+            <div className="ex-mobile-header-search-bar" ref={mobileSearchWrapRef}>
               <Search size={14} className="ex-search-icon" />
               <input
-                ref={searchInputRef}
+                ref={mobileSearchInputRef}
                 type="text"
                 autoFocus
                 placeholder="Search dispatches, companies..."
@@ -1150,7 +1180,7 @@ export function ExploreTabs({
 
           <div className="ex-desktop-top-actions">
             {isSearchOpen ? (
-              <div className="ex-header-search-wrap" ref={searchWrapRef}>
+              <div className="ex-header-search-wrap" ref={desktopSearchWrapRef}>
                 <Search size={14} className="ex-search-icon" />
                 <input
                   ref={searchInputRef}
@@ -1201,7 +1231,7 @@ export function ExploreTabs({
                 className="ex-header-icon-btn"
                 onClick={() => {
                   setIsSearchOpen(true);
-                  setTimeout(() => searchInputRef.current?.focus(), 50);
+                  setTimeout(focusSearchInput, 50);
                 }}
                 title="Search news dispatches (⌘K)"
                 aria-label="Search"
@@ -1255,7 +1285,7 @@ export function ExploreTabs({
                     <button
                       type="button"
                       className={`ex-picker-trigger ${openDropdown === 'day' ? 'is-open' : ''}`}
-                      onClick={() => setOpenDropdown(openDropdown === 'day' ? null : 'day')}
+                      onClick={() => handlePickerTriggerClick('day')}
                       aria-haspopup="dialog"
                       aria-expanded={openDropdown === 'day'}
                     >
@@ -1305,7 +1335,7 @@ export function ExploreTabs({
                     <button
                       type="button"
                       className={`ex-picker-trigger ${openDropdown === 'month' ? 'is-open' : ''}`}
-                      onClick={() => setOpenDropdown(openDropdown === 'month' ? null : 'month')}
+                      onClick={() => handlePickerTriggerClick('month')}
                       aria-haspopup="dialog"
                       aria-expanded={openDropdown === 'month'}
                     >
@@ -1354,7 +1384,7 @@ export function ExploreTabs({
                     <button
                       type="button"
                       className={`ex-picker-trigger ${openDropdown === 'year' ? 'is-open' : ''}`}
-                      onClick={() => setOpenDropdown(openDropdown === 'year' ? null : 'year')}
+                      onClick={() => handlePickerTriggerClick('year')}
                       aria-haspopup="dialog"
                       aria-expanded={openDropdown === 'year'}
                     >
@@ -1391,6 +1421,34 @@ export function ExploreTabs({
                         </div>
                       </div>
                     )}
+                  </div>
+
+                  {/* Mobile / tablet: one clean static date capsule, steppable
+                      with the ← → buttons (no dropdowns on small screens). */}
+                  <div className="ex-mobile-date-chip">
+                    <button
+                      type="button"
+                      className="ex-mobile-date-nav"
+                      onClick={handlePrevDay}
+                      title="Previous Day"
+                      aria-label="Previous Day"
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    <span className="ex-mobile-date-value" aria-live="polite" aria-atomic="true">
+                      <span className="ex-mobile-date-day">{selectedDay}</span>
+                      <span className="ex-mobile-date-month">{selectedMonth}</span>
+                      <span className="ex-mobile-date-year">{selectedYear}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="ex-mobile-date-nav"
+                      onClick={handleNextDay}
+                      title="Next Day"
+                      aria-label="Next Day"
+                    >
+                      <ChevronRight size={15} />
+                    </button>
                   </div>
 
                   <div className="ex-date-stepper">

@@ -153,11 +153,6 @@ export function HomeLauncher() {
           </div>
         </div>
       <div className="bh-shell">
-          <div className="bh-section-head">
-            <div>
-              <p className="bh-section-kicker">NEUBENCH / DESTINATIONS</p>
-            </div>
-          </div>
           <nav
             className="bh-grid"
             aria-label="Explore NeuBench sections"

@@ -544,6 +544,7 @@
   width: min(100% - 40px, 1380px);
   margin: 0 auto;
   padding: 26px 0 90px;
+  background: var(--bg);
   --view-accent: #7b848b;
   --view-card-border: rgba(56, 189, 248, 0.36);
   --view-card-glow: rgba(56, 189, 248, 0.14);
@@ -4582,5 +4583,248 @@
 
   .ex-mobile-filter-clear {
     grid-column: auto;
+  }
+}
+
+/* Desktop keeps the day/month/year pickers; the compact capsule is
+   mobile/tablet-only and is displayed in the media block below. */
+.ex-mobile-date-chip {
+  display: none;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   FINAL mobile + tablet header polish (appendix pass 2)
+   ───────────────────────────────────────────────────────────────────────── */
+@media (max-width: 1080px) {
+  .ex-top {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding: 6px 12px;
+    gap: 8px;
+    min-height: 54px;
+  }
+
+  .ex-top-brand-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ex-brand {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .ex-mobile-top-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .ex-mobile-feed-switcher {
+    flex: 1 1 auto;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+  }
+
+  .ex-mobile-top-actions .ex-mobile-search-toggle,
+  .ex-mobile-top-actions .account-btn,
+  .ex-mobile-top-actions .account-btn-icononly {
+    flex-shrink: 0;
+  }
+
+  .ex-mobile-top-actions .ex-mobile-search-toggle {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ex-mobile-top-actions .account-btn,
+  .ex-mobile-top-actions .account-btn-icononly {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ex-subtoolbar {
+    background: transparent;
+    border-bottom: 0;
+    padding: 4px 12px 10px;
+  }
+
+  .ex-subtoolbar-inner {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+  }
+
+  .ex-subtoolbar-left {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .ex-subtoolbar-right {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .ex-subtoolbar-right .ex-toolbar-filters {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(340px, calc(100vw - 24px));
+    z-index: 90;
+  }
+
+  .ex-subtoolbar-center {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  /* Mobile / tablet date control: a single static capsule with ← → stepper.
+     The desktop day/month/year dropdown boxes are hidden on small screens. */
+  .ex-picker-unit,
+  .ex-date-stepper,
+  .ex-date-selector .ex-today-btn {
+    display: none;
+  }
+
+  .ex-mobile-date-chip {
+    display: inline-flex;
+    align-items: stretch;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--line2);
+    background: var(--surface);
+    overflow: hidden;
+    flex: 0 0 auto;
+  }
+
+  .ex-mobile-date-nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+
+  .ex-mobile-date-nav:hover,
+  .ex-mobile-date-nav:active {
+    background: var(--surface-elevated);
+    color: var(--fg);
+  }
+
+  .ex-mobile-date-value {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 0 10px;
+    border-left: 1px solid var(--line2);
+    border-right: 1px solid var(--line2);
+    color: var(--fg);
+    font-family: "Iowan Old Style", "Source Serif 4", "Palatino Linotype", Georgia, serif;
+    line-height: 44px;
+    white-space: nowrap;
+  }
+
+  .ex-mobile-date-day {
+    font-size: 19px;
+    font-weight: 750;
+    color: var(--fg);
+  }
+
+  .ex-mobile-date-month,
+  .ex-mobile-date-year {
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--muted);
+  }
+
+  /* Subtoolbar rail: date capsule left, filter action right. */
+  .ex-subtoolbar-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1 1 auto;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  /* Filter control gets a little right-side breathing room on mobile. */
+  .ex-subtoolbar-right .ex-mobile-filter-toggle {
+    margin-right: 12px;
+  }
+
+  /* Search popup: only the outer pill carries the accent border. The inner
+     input must not draw a second focus-ring rectangle inside it. */
+  .ex-mobile-header-search-bar .ex-mobile-search-input,
+  .ex-mobile-header-search-bar .ex-mobile-search-input:hover,
+  .ex-mobile-header-search-bar .ex-mobile-search-input:focus,
+  .ex-mobile-header-search-bar .ex-mobile-search-input:focus-visible {
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+}
+
+@media (min-width: 1081px) {
+  .ex-subtoolbar-right .ex-toolbar-filters {
+    position: static;
+  }
+}
+
+/* Very small phones: keep the date capsule + Filters on one comfortable row. */
+@media (max-width: 400px) {
+  .ex-mobile-date-nav {
+    width: 32px;
+  }
+
+  .ex-mobile-date-value {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .ex-mobile-date-day {
+    font-size: 17px;
+  }
+
+  .ex-mobile-date-month,
+  .ex-mobile-date-year {
+    font-size: 12.5px;
+  }
+
+  .ex-subtoolbar-right .ex-mobile-filter-toggle {
+    min-width: 0;
+    padding: 0 10px;
+    gap: 6px;
+    margin-right: 8px;
   }
 }

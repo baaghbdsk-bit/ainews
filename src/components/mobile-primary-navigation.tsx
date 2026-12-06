@@ -3,12 +3,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Bookmark, Ellipsis, House, Newspaper, TrendingUp } from 'lucide-react';
+import { BarChart2, Bookmark, Ellipsis, House, Newspaper, TrendingUp } from 'lucide-react';
 
 const primaryLinks = [
-  { href: '/home', label: 'Home', icon: House },
   { href: '/latest', label: 'Latest', icon: Newspaper },
   { href: '/trending', label: 'Trending', icon: TrendingUp },
+  { href: '/benchmarks', label: 'Benchmarks', icon: BarChart2 },
   { href: '/saved', label: 'Saved', icon: Bookmark },
 ] as const;
 
