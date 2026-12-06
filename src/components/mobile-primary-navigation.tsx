@@ -42,7 +42,7 @@ export function MobilePrimaryNavigation() {
       )}
       <div className="mobile-primary-nav-items">
         {primaryLinks.map(({ href, label, icon: Icon }) => {
-          const isActive = pathname === href || (href === '/home' && pathname === '/');
+          const isActive = pathname === href;
           return (
             <Link
               key={href}
