@@ -693,3 +693,41 @@
     transform: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Plain page background shared by every route.
+
+   Only `.archive-page` used to get a top tint (the linear-gradient in the
+   desktop motion block above) plus a per-section radial glow painted by
+   `.archive-page::before` in ui-layer.css. That made About, Saved and
+   Benchmarks open a few shades lighter than Latest, Trending and Home.
+
+   Both layers are decoration, so they are switched off and every page shell
+   falls back to the single `--bg` token. Routes therefore match exactly.
+   --------------------------------------------------------------------------- */
+html,
+body,
+.site-frame,
+.archive-page,
+.benchmarks-page,
+.dossier-page,
+.about-page,
+.admin-page,
+.ex-root,
+.ex-body,
+.hl-root {
+  background-color: var(--bg) !important;
+  background-image: none !important;
+}
+
+.archive-page::before,
+.archive-page.mode-latest::before,
+.archive-page.mode-digest::before,
+.archive-page.mode-trending::before,
+.archive-page.mode-saved::before,
+.archive-page.mode-feedback::before,
+.archive-page.mode-about::before,
+.archive-page.mode-benchmarks::before {
+  background-image: none !important;
+  background-color: transparent !important;
+}

@@ -17,6 +17,11 @@
   color: var(--fg);
   min-height: 100dvh;
   font-family: var(--font-geist-sans), sans-serif;
+  /* Story rows slide in from ±220px while off-screen (scroll-driven reveal in
+     motion-system.css), which pushed the page 4px wide at desktop widths.
+     `clip` trims the horizontal overhang without creating a scroll container,
+     so the sticky header keeps working. */
+  overflow-x: clip;
 }
 
 /* Sticky Header container keeping both tabs and filter bar pinned */
