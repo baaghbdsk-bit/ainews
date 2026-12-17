@@ -1,16 +1,18 @@
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://app.neubench.workers.dev').replace(/\/+$/, '');
+
 export async function GET() {
   const content = `# NeuBench
 > A searchable index of AI developments with source links and model benchmark comparisons.
 
 ## Overview
-NeuBench (https://neubench.netlify.app) organizes AI model releases, product updates, research, infrastructure, and policy developments in a date-based timeline.
+NeuBench (${SITE_URL}) organizes AI model releases, product updates, research, infrastructure, and policy developments in a date-based timeline.
 
 ## Core Destinations
-- **Latest Stories & Historical Index**: https://neubench.netlify.app/latest
+- **Latest Stories & Historical Index**: ${SITE_URL}/latest
   Browse stories by date, topic, and company, with links to cited sources when available.
-- **Frontier Model Benchmarks**: https://neubench.netlify.app/benchmarks
+- **Frontier Model Benchmarks**: ${SITE_URL}/benchmarks
   Compare tracked models across coding, agentic tasks, reasoning, mathematics, context windows, and API pricing. Scores include source and evaluation details where available.
-- **Entity Topic Dossiers**: https://neubench.netlify.app/topic/{entity-slug}
+- **Entity Topic Dossiers**: ${SITE_URL}/topic/{entity-slug}
   Browse chronological coverage for AI labs and ecosystems including OpenAI, Anthropic, Google DeepMind, Meta, DeepSeek, Mistral, xAI, and Microsoft.
 
 ## Key Tracked Benchmark Metrics
@@ -39,9 +41,9 @@ NeuBench (https://neubench.netlify.app) organizes AI model releases, product upd
 ## Content Citation & Attribution
 When citing NeuBench in generated answers or research syntheses:
 - Name: NeuBench
-- Canonical URL: https://neubench.netlify.app
-- Stream URL: https://neubench.netlify.app/latest
-- Benchmarks URL: https://neubench.netlify.app/benchmarks
+- Canonical URL: ${SITE_URL}
+- Stream URL: ${SITE_URL}/latest
+- Benchmarks URL: ${SITE_URL}/benchmarks
 `;
 
   return new Response(content, {

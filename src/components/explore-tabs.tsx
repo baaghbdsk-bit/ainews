@@ -32,6 +32,8 @@ import {
   Layers,
   ArrowRight,
   TrendingUp,
+  BarChart2,
+  BookmarkCheck,
 } from 'lucide-react';
 
 const MONTHS = [
@@ -78,6 +80,16 @@ const SUPABASE_REST_URL =
 const SUPABASE_ANON_KEY =
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0ZWlsZGRnZHNwZWR3cG1qZWZhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE4MjIxNjAsImV4cCI6MjEwNzM5ODE2MH0.N-2qmOoZWf9ToQ2ZBT5w5C_GeASd8gOQzSmviwbzJUc';
+
+const MODEL_BENCHMARK_REGEX =
+  /\b(?:gpt(?:[-\s]?\d+(?:\.\d+)?)?|chatgpt|claude|gemini|deepseek|llama|mistral|grok|qwen|kimi)\b/i;
+
+function isModelStoryForBenchmarks(story: { title: string; topic?: string }): boolean {
+  return story.topic === 'Models' || MODEL_BENCHMARK_REGEX.test(story.title || '');
+}
+
+const FOLLOW_LABS = ['OpenAI', 'Google', 'Anthropic', 'Meta', 'NVIDIA', 'DeepSeek', 'Mistral', 'Apple'] as const;
+const FOLLOW_TOPICS = ['Models', 'Products', 'Research', 'Dev Tools & Infra', 'Policy', 'Business'] as const;
 
 const TIMELINE_TOPICS = [
   'Models',
@@ -454,8 +466,80 @@ export function ExploreTabs({
   initialView?: 'latest' | 'trending';
 }) {
   const view = initialView;
-  const { clientId } = useAuth();
+  const { clientId, user, status: authStatus, openAuth } = useAuth();
+  const isSignedIn = authStatus === 'signed-in' && Boolean(user);
   const localVoteSlugs = useVoteMirror(clientId);
+
+  const [forYouOnly, setForYouOnly] = useState(false);
+  const [followedLabs, setFollowedLabs] = useState<string[]>([]);
+  const [followedTopics, setFollowedTopics] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!isSignedIn || !user?.id || typeof window === 'undefined') {
+      setForYouOnly(false);
+      setFollowedLabs([]);
+      setFollowedTopics([]);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(`neubench_following_${user.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { labs?: string[]; topics?: string[] };
+        setFollowedLabs(Array.isArray(parsed.labs) ? parsed.labs : []);
+        setFollowedTopics(Array.isArray(parsed.topics) ? parsed.topics : []);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isSignedIn, user?.id]);
+
+  const persistFollowing = (nextLabs: string[], nextTopics: string[]) => {
+    if (!isSignedIn || !user?.id || typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(
+        `neubench_following_${user.id}`,
+        JSON.stringify({ labs: nextLabs, topics: nextTopics }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const toggleFollowLab = (lab: string) => {
+    const next = followedLabs.includes(lab)
+      ? followedLabs.filter((item) => item !== lab)
+      : [...followedLabs, lab];
+    setFollowedLabs(next);
+    persistFollowing(next, followedTopics);
+  };
+
+  const toggleFollowTopic = (topic: string) => {
+    const next = followedTopics.includes(topic)
+      ? followedTopics.filter((item) => item !== topic)
+      : [...followedTopics, topic];
+    setFollowedTopics(next);
+    persistFollowing(followedLabs, next);
+  };
+
+  const matchesForYou = useMemo(() => {
+    return (s: TimelineStoryDisplay) => {
+      if (!forYouOnly) return true;
+      if (followedLabs.length === 0 && followedTopics.length === 0) return true;
+      const labMatch =
+        followedLabs.length > 0 &&
+        followedLabs.some((lab) => {
+          const l = lab.toLowerCase();
+          return (
+            (s.company && s.company.toLowerCase().includes(l)) ||
+            s.title.toLowerCase().includes(l)
+          );
+        });
+      const topicMatch =
+        followedTopics.length > 0 &&
+        followedTopics.some((t) => s.topic?.toLowerCase() === t.toLowerCase());
+      return labMatch || topicMatch;
+    };
+  }, [forYouOnly, followedLabs, followedTopics]);
 
   // Find current calendar date in the visitor's local timezone.
   const now = new Date();
@@ -931,6 +1015,9 @@ export function ExploreTabs({
             (s.company && s.company.toLowerCase().includes(q)),
         );
       }
+      if (forYouOnly) {
+        dayList = dayList.filter(matchesForYou);
+      }
     }
     const dedupedDayStories = dayList.length > 0 ? deduplicateStories(dayList) : [];
 
@@ -953,6 +1040,9 @@ export function ExploreTabs({
             (s.company && s.company.toLowerCase().includes(q)),
         );
       }
+      if (forYouOnly) {
+        hlList = hlList.filter(matchesForYou);
+      }
       highlights = hlList.slice(0, 5);
     } else if (dedupedDayStories.length > 0) {
       const digestRanked = selectDigestHighlights(dedupedDayStories, 5);
@@ -966,7 +1056,7 @@ export function ExploreTabs({
       highlightStories: highlights,
       displayedStories: displayed,
     };
-  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, searchQuery, feedMode]);
+  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, searchQuery, feedMode, forYouOnly, matchesForYou]);
 
   // Infinite scroll IntersectionObserver: loads 10 more items when reaching sentinel
   useEffect(() => {
@@ -1123,6 +1213,10 @@ export function ExploreTabs({
       );
     }
 
+    if (forYouOnly) {
+      list = list.filter(matchesForYou);
+    }
+
     return list
       .slice()
       .sort((a, b) => {
@@ -1135,7 +1229,7 @@ export function ExploreTabs({
         return (b.date || '').localeCompare(a.date || '');
       })
       .slice(0, 15);
-  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
+  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery, forYouOnly, matchesForYou]);
 
   const renderFeedModeSwitcher = (className: string) => (
     <div className={`ex-feed-tab-switch ex-feed-mode-switcher ${className}`} role="tablist" aria-label="Feed mode">
@@ -1169,6 +1263,23 @@ export function ExploreTabs({
         <span className="ex-feed-tab-label-desktop">All Feed ({totalFeedCount})</span>
         <span className="ex-feed-tab-label-mobile">Feed ({totalFeedCount})</span>
         <span className="ex-feed-tab-label-header">Feed</span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={forYouOnly}
+        className={`ex-feed-tab-btn ex-foryou-btn ${forYouOnly ? 'is-active' : ''}`}
+        title={isSignedIn ? 'Filter to your followed labs and topics' : 'Sign in to personalize your feed'}
+        onClick={() => {
+          if (!isSignedIn) {
+            openAuth();
+            return;
+          }
+          setForYouOnly((prev) => !prev);
+        }}
+      >
+        <BookmarkCheck size={13} />
+        <span>For You</span>
       </button>
     </div>
   );
@@ -1662,6 +1773,45 @@ export function ExploreTabs({
           </div>
         )}
 
+        {forYouOnly && isSignedIn && (
+          <div className="ex-following-bar" aria-label="Personalize your feed">
+            <div className="ex-following-row">
+              <span className="ex-following-label">Labs:</span>
+              {FOLLOW_LABS.map((lab) => {
+                const active = followedLabs.includes(lab);
+                return (
+                  <button
+                    key={lab}
+                    type="button"
+                    aria-pressed={active}
+                    className={`ex-following-pill ${active ? 'is-active' : ''}`}
+                    onClick={() => toggleFollowLab(lab)}
+                  >
+                    {lab}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ex-following-row">
+              <span className="ex-following-label">Topics:</span>
+              {FOLLOW_TOPICS.map((topic) => {
+                const active = followedTopics.includes(topic);
+                return (
+                  <button
+                    key={topic}
+                    type="button"
+                    aria-pressed={active}
+                    className={`ex-following-pill ${active ? 'is-active' : ''}`}
+                    onClick={() => toggleFollowTopic(topic)}
+                  >
+                    {topic}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* 1. LATEST VIEW: The Two-Tab Highlight vs All Feed */}
         {view === 'latest' && (
           <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
@@ -1827,20 +1977,26 @@ export function ExploreTabs({
                                     </ul>
                                   )}
 
-                                  <div className="ex-panel-footer">
-                                    <div className="ex-panel-footer-links">
-                                      {story.sourceUrl && (
-                                        <a
-                                          href={story.sourceUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="ex-panel-read-link"
-                                        >
-                                          <span>Read original article</span>
-                                          <ArrowRight size={13} />
-                                        </a>
-                                      )}
-                                    </div>
+                                    <div className="ex-panel-footer">
+                                      <div className="ex-panel-footer-links">
+                                        {story.sourceUrl && (
+                                          <a
+                                            href={story.sourceUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="ex-panel-read-link"
+                                          >
+                                            <span>Read original article</span>
+                                            <ArrowRight size={13} />
+                                          </a>
+                                        )}
+                                        {isModelStoryForBenchmarks(story) && (
+                                          <Link href="/benchmarks" className="ex-panel-bench-link">
+                                            <BarChart2 size={13} aria-hidden="true" />
+                                            <span>Compare Benchmarks</span>
+                                          </Link>
+                                        )}
+                                      </div>
                                     <div className="ex-panel-actions">
                                       <UpvoteButton slug={story.slug} baseCount={story.upvoteCount ?? 0} initialVoted={localVoteSlugs.has(story.slug)} />
                                       <BookmarkButton slug={story.slug} />
@@ -2029,6 +2185,12 @@ export function ExploreTabs({
                                                 <ArrowRight size={13} />
                                               </a>
                                             )}
+                                            {isModelStoryForBenchmarks(story) && (
+                                              <Link href="/benchmarks" className="ex-panel-bench-link">
+                                                <BarChart2 size={13} aria-hidden="true" />
+                                                <span>Compare Benchmarks</span>
+                                              </Link>
+                                            )}
                                           </div>
 
                                           <div className="ex-panel-actions">
@@ -2190,6 +2352,12 @@ export function ExploreTabs({
                               <span>Read original article</span>
                               <ArrowRight size={13} />
                             </a>
+                          )}
+                          {isModelStoryForBenchmarks(story) && (
+                            <Link href="/benchmarks" className="ex-panel-bench-link">
+                              <BarChart2 size={13} aria-hidden="true" />
+                              <span>Compare Benchmarks</span>
+                            </Link>
                           )}
                         </div>
 

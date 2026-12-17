@@ -1,8 +1,6 @@
-# signal. — The AI Timeline
+# NeuBench — AI News, Research & Model Benchmarks
 
-A living, chronological index of the breakthroughs, launches, and decisions
-moving artificial intelligence forward. Every entry links back to its original
-source.
+Live at [app.neubench.workers.dev](https://app.neubench.workers.dev) — a living, chronological index of the breakthroughs, launches, and decisions moving artificial intelligence forward, alongside side-by-side frontier model benchmarks. Every entry links back to its original source.
 
 ## What it does
 
