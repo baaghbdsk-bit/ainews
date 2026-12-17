@@ -471,33 +471,44 @@ export function ExploreTabs({
   const localVoteSlugs = useVoteMirror(clientId);
 
   const [forYouOnly, setForYouOnly] = useState(false);
-  const [followedLabs, setFollowedLabs] = useState<string[]>([]);
-  const [followedTopics, setFollowedTopics] = useState<string[]>([]);
+  const effectiveForYou = isSignedIn && forYouOnly;
+  const [followingByUser, setFollowingByUser] = useState<
+    Record<string, { labs: string[]; topics: string[] }>
+  >({});
 
-  useEffect(() => {
-    if (!isSignedIn || !user?.id || typeof window === 'undefined') {
-      setForYouOnly(false);
-      setFollowedLabs([]);
-      setFollowedTopics([]);
-      return;
-    }
+  const activeUserId = isSignedIn && user?.id ? user.id : '';
+  const currentFollowing = useMemo(() => {
+    if (!activeUserId) return { labs: [] as string[], topics: [] as string[] };
+    if (followingByUser[activeUserId]) return followingByUser[activeUserId];
+    if (typeof window === 'undefined') return { labs: [] as string[], topics: [] as string[] };
     try {
-      const raw = localStorage.getItem(`neubench_following_${user.id}`);
+      const raw = localStorage.getItem(`neubench_following_${activeUserId}`);
       if (raw) {
         const parsed = JSON.parse(raw) as { labs?: string[]; topics?: string[] };
-        setFollowedLabs(Array.isArray(parsed.labs) ? parsed.labs : []);
-        setFollowedTopics(Array.isArray(parsed.topics) ? parsed.topics : []);
+        return {
+          labs: Array.isArray(parsed.labs) ? parsed.labs : [],
+          topics: Array.isArray(parsed.topics) ? parsed.topics : [],
+        };
       }
     } catch {
       // Ignore storage errors
     }
-  }, [isSignedIn, user?.id]);
+    return { labs: [] as string[], topics: [] as string[] };
+  }, [activeUserId, followingByUser]);
+
+  const followedLabs = currentFollowing.labs;
+  const followedTopics = currentFollowing.topics;
 
   const persistFollowing = (nextLabs: string[], nextTopics: string[]) => {
-    if (!isSignedIn || !user?.id || typeof window === 'undefined') return;
+    if (!activeUserId) return;
+    setFollowingByUser((prev) => ({
+      ...prev,
+      [activeUserId]: { labs: nextLabs, topics: nextTopics },
+    }));
+    if (typeof window === 'undefined') return;
     try {
       localStorage.setItem(
-        `neubench_following_${user.id}`,
+        `neubench_following_${activeUserId}`,
         JSON.stringify({ labs: nextLabs, topics: nextTopics }),
       );
     } catch {
@@ -509,7 +520,6 @@ export function ExploreTabs({
     const next = followedLabs.includes(lab)
       ? followedLabs.filter((item) => item !== lab)
       : [...followedLabs, lab];
-    setFollowedLabs(next);
     persistFollowing(next, followedTopics);
   };
 
@@ -517,13 +527,12 @@ export function ExploreTabs({
     const next = followedTopics.includes(topic)
       ? followedTopics.filter((item) => item !== topic)
       : [...followedTopics, topic];
-    setFollowedTopics(next);
     persistFollowing(followedLabs, next);
   };
 
   const matchesForYou = useMemo(() => {
     return (s: TimelineStoryDisplay) => {
-      if (!forYouOnly) return true;
+      if (!effectiveForYou) return true;
       if (followedLabs.length === 0 && followedTopics.length === 0) return true;
       const labMatch =
         followedLabs.length > 0 &&
@@ -539,7 +548,7 @@ export function ExploreTabs({
         followedTopics.some((t) => s.topic?.toLowerCase() === t.toLowerCase());
       return labMatch || topicMatch;
     };
-  }, [forYouOnly, followedLabs, followedTopics]);
+  }, [effectiveForYou, followedLabs, followedTopics]);
 
   // Find current calendar date in the visitor's local timezone.
   const now = new Date();
@@ -1267,8 +1276,8 @@ export function ExploreTabs({
 
       <button
         type="button"
-        aria-pressed={forYouOnly}
-        className={`ex-feed-tab-btn ex-foryou-btn ${forYouOnly ? 'is-active' : ''}`}
+        aria-pressed={effectiveForYou}
+        className={`ex-feed-tab-btn ex-foryou-btn ${effectiveForYou ? 'is-active' : ''}`}
         title={isSignedIn ? 'Filter to your followed labs and topics' : 'Sign in to personalize your feed'}
         onClick={() => {
           if (!isSignedIn) {
@@ -1773,7 +1782,7 @@ export function ExploreTabs({
           </div>
         )}
 
-        {forYouOnly && isSignedIn && (
+        {effectiveForYou && isSignedIn && (
           <div className="ex-following-bar" aria-label="Personalize your feed">
             <div className="ex-following-row">
               <span className="ex-following-label">Labs:</span>

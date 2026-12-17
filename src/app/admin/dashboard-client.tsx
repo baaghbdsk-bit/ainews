@@ -1,17 +1,11 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
-import Link from 'next/link';
 import {
   Activity,
-  AlertCircle,
   CheckCircle2,
-  Clock,
-  Cpu,
   Database,
-  Flame,
   Globe,
-  Key,
   Layers,
   Lock,
   MessageSquare,
@@ -21,7 +15,6 @@ import {
   Server,
   ShieldCheck,
   Terminal,
-  UserCheck,
   Users,
   Zap,
 } from 'lucide-react';
@@ -85,22 +78,22 @@ export function AdminDashboardClient({
         <div className="admin-command-brand-block">
           <div className="admin-command-kicker">
             <span className="admin-pulse-dot" />
-            <ShieldCheck size={13} className="text-purple-400" />
-            <span>NeuBench Mission Control</span>
+            <ShieldCheck size={13} style={{ color: 'var(--accent)' }} />
+            <span>NeuBench Admin</span>
             <span className="admin-env-pill">Production</span>
           </div>
-          <h1 className="admin-command-title">Executive Command Center</h1>
+          <h1 className="admin-command-title">Admin Console</h1>
           <p className="admin-command-desc">
-            Autonomous AI News ingestion, user role governance, editorial verification, and security operations.
+            Manage ingestion, user access, editorial review, and reader feedback.
           </p>
         </div>
 
         <div className="admin-reviewer-badge-card">
           <div className="admin-reviewer-info">
-            <span className="admin-reviewer-label">Authorized Administrator</span>
+            <span className="admin-reviewer-label">Signed in as</span>
             <span className="admin-reviewer-email">{reviewerEmail}</span>
             <span className="admin-session-active">
-              <span className="admin-live-indicator" /> Role: Root Admin (Verified)
+              <span className="admin-live-indicator" /> Administrator
             </span>
           </div>
         </div>
@@ -116,8 +109,7 @@ export function AdminDashboardClient({
           onClick={() => setTab('control')}
         >
           <Activity size={15} />
-          <span>System Radar</span>
-          <span className="admin-tab-chip live">Live</span>
+          <span>Overview</span>
         </button>
 
         <button
@@ -128,8 +120,8 @@ export function AdminDashboardClient({
           onClick={() => setTab('users')}
         >
           <Users size={15} />
-          <span>Users & Access</span>
-          <span className="admin-tab-chip secure">RBAC</span>
+          <span>Users</span>
+          <span className="admin-tab-chip">{initialUsers.length}</span>
         </button>
 
         <button
@@ -141,7 +133,6 @@ export function AdminDashboardClient({
         >
           <Newspaper size={15} />
           <span>News Review</span>
-          <span className="admin-tab-chip">Editorial</span>
         </button>
 
         <button
@@ -152,7 +143,7 @@ export function AdminDashboardClient({
           onClick={() => setTab('feedback')}
         >
           <MessageSquare size={15} />
-          <span>Reader Intelligence</span>
+          <span>Feedback</span>
           <span className="admin-tab-chip counter">{feed.submissions.length}</span>
         </button>
 
@@ -164,8 +155,7 @@ export function AdminDashboardClient({
           onClick={() => setTab('security')}
         >
           <Lock size={15} />
-          <span>Security & Governance</span>
-          <span className="admin-tab-chip secure">Hardened</span>
+          <span>Security</span>
         </button>
       </nav>
 
@@ -179,9 +169,9 @@ export function AdminDashboardClient({
                 <Server size={18} />
               </div>
               <div className="admin-metric-content">
-                <span className="admin-metric-title">Ingestion Engine</span>
-                <span className="admin-metric-val">100% Operational</span>
-                <span className="admin-metric-sub">RSS & News crawler running</span>
+                <span className="admin-metric-title">Ingest Schedule</span>
+                <span className="admin-metric-val">Every 3 Hours</span>
+                <span className="admin-metric-sub">AI + Tech filter · 50 stories/day cap</span>
               </div>
             </div>
 
@@ -190,9 +180,9 @@ export function AdminDashboardClient({
                 <Zap size={18} />
               </div>
               <div className="admin-metric-content">
-                <span className="admin-metric-title">Edge Cache</span>
+                <span className="admin-metric-title">Edge Runtime</span>
                 <span className="admin-metric-val">Cloudflare Worker</span>
-                <span className="admin-metric-sub">Global CDN with tag revalidation</span>
+                <span className="admin-metric-sub">ISR + tag-based cache revalidation</span>
               </div>
             </div>
 
@@ -201,9 +191,9 @@ export function AdminDashboardClient({
                 <Database size={18} />
               </div>
               <div className="admin-metric-content">
-                <span className="admin-metric-title">Database Storage</span>
-                <span className="admin-metric-val">PostgreSQL & PostgREST</span>
-                <span className="admin-metric-sub">Stories, Upvotes & Profiles RLS</span>
+                <span className="admin-metric-title">Registered Users</span>
+                <span className="admin-metric-val">{initialUsers.length} Accounts</span>
+                <span className="admin-metric-sub">Supabase Auth &amp; RLS protected</span>
               </div>
             </div>
 
@@ -223,10 +213,10 @@ export function AdminDashboardClient({
           <div className="admin-panel-card">
             <div className="admin-panel-head">
               <div className="admin-panel-title-wrap">
-                <Terminal size={17} className="text-purple-400" />
-                <h2 className="admin-panel-title">Manual Pipeline Operations</h2>
+                <Terminal size={17} style={{ color: 'var(--accent)' }} />
+                <h2 className="admin-panel-title">Pipeline Operations</h2>
               </div>
-              <span className="admin-panel-badge">Server Actions • Admin Verified</span>
+              <span className="admin-panel-badge">Admin Verified</span>
             </div>
 
             <div className="admin-actions-grid">
