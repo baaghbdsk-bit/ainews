@@ -102,8 +102,20 @@ export function ShareButton({
       }
       setIsOpen(false);
     }
+    function handleScrollOrResize(event: Event) {
+      if (event.type === 'scroll' && menuRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      setIsOpen(false);
+    }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
+    window.addEventListener('resize', handleScrollOrResize, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
   }, [isOpen]);
 
   useEffect(() => {

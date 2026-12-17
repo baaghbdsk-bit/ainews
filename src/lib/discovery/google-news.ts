@@ -20,7 +20,7 @@ export const DISCOVERY_QUERIES: DiscoveryQuery[] = [
   { id: 'anthropic-claude', label: 'Anthropic / Claude', query: 'Anthropic OR Claude AI' },
   { id: 'anthropic-claude-duet', label: 'Anthropic / Claude Duet', query: '"Claude Duet"' },
   { id: 'moonshot-kimi', label: 'Moonshot / Kimi', query: 'Moonshot AI OR Kimi AI' },
-  { id: 'openai', label: 'OpenAI', query: 'OpenAI' },
+  { id: 'openai', label: 'OpenAI', query: 'OpenAI OR GPT OR ChatGPT' },
   { id: 'openai-gpt6-astra', label: 'OpenAI / GPT-6 Astra', query: '"GPT-6 Astra"' },
   { id: 'google-deepmind', label: 'Google DeepMind', query: '"Google DeepMind" OR Gemini AI' },
   { id: 'meta-ai', label: 'Meta AI', query: 'Meta AI OR Llama' },

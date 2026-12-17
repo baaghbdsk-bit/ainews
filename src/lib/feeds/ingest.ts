@@ -8,9 +8,11 @@ import { supabaseServiceRoleKey, supabaseUrl } from '@/lib/env';
 import { isUniqueViolation } from '@/lib/supabase/api-guard';
 import { extractArticle, fetchLeadImage } from './extract-article';
 import { submitToIndexNow } from '@/lib/seo/indexnow';
-import { summarizeArticle } from './summarize';
+import { extractiveSummary, summarizeArticle } from './summarize';
 import { llmEnabled } from './llm';
 import { areDuplicateStories, deduplicateStories } from '@/lib/story-dedup';
+import { scoreDigestStory } from '@/lib/digest-priority';
+import type { StoryDisplay } from '@/lib/timeline-shared';
 import type { Database } from '@/lib/supabase/types';
 
 // A story whose source can't be extracted (bot-blocked, client-rendered,
@@ -128,6 +130,135 @@ function imagesLimitFromEnv(): number {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_IMAGES_LIMIT;
 }
 
+// Keep at most this many top stories per day in Supabase; lower-ranked
+// un-voted/un-bookmarked stories are replaced when bigger AI news arrives.
+const DAILY_STORY_CAP = 50;
+
+function toDigestScorable(input: {
+  slug: string;
+  title: string;
+  summary?: string | null;
+  significance?: string | null;
+  source?: string | null;
+  source_url?: string | null;
+  company?: string | null;
+  topic?: Story['topic'] | string | null;
+  event_date: string;
+}): StoryDisplay {
+  return {
+    id: input.slug,
+    slug: input.slug,
+    title: input.title,
+    summary: input.summary ?? '',
+    significance: input.significance ?? '',
+    source: input.source ?? '',
+    sourceUrl: input.source_url ?? '',
+    company: input.company ?? undefined,
+    topic: (input.topic as Story['topic']) || 'Products',
+    date: input.event_date,
+    day: input.event_date.slice(8, 10),
+    month: input.event_date.slice(5, 7),
+    year: input.event_date.slice(0, 4),
+    color: 'cyan',
+  };
+}
+
+/**
+ * Enforces the per-day story cap (`DAILY_STORY_CAP`). Protected stories
+ * (any row with user upvotes or bookmarks) are never deleted; remaining slots
+ * go to the highest-scoring stories for that day.
+ */
+async function applyDailyCapForInserts(
+  supabase: Client,
+  candidates: StoryInsert[],
+  errors: string[],
+): Promise<StoryInsert[]> {
+  if (candidates.length === 0) return [];
+
+  const byDate = new Map<string, StoryInsert[]>();
+  for (const row of candidates) {
+    const list = byDate.get(row.event_date) ?? [];
+    list.push(row);
+    byDate.set(row.event_date, list);
+  }
+
+  const accepted: StoryInsert[] = [];
+
+  for (const [eventDate, dateCandidates] of byDate) {
+    const { data: existingRows, error: exErr } = await supabase
+      .from('stories')
+      .select('id, slug, title, summary, significance, source, source_url, company, topic, event_date')
+      .eq('status', 'published')
+      .eq('event_date', eventDate);
+
+    if (exErr || !existingRows) {
+      accepted.push(...dateCandidates);
+      continue;
+    }
+
+    if (existingRows.length + dateCandidates.length <= DAILY_STORY_CAP) {
+      accepted.push(...dateCandidates);
+      continue;
+    }
+
+    const existingSlugs = existingRows.map((r) => r.slug);
+    const protectedSlugs = new Set<string>();
+    if (existingSlugs.length > 0) {
+      const [{ data: voted }, { data: saved }] = await Promise.all([
+        supabase.from('story_vote_counts').select('story_slug').in('story_slug', existingSlugs),
+        supabase.from('story_bookmarks').select('story_slug').in('story_slug', existingSlugs),
+      ]);
+      for (const v of voted ?? []) {
+        if (v.story_slug) protectedSlugs.add(v.story_slug);
+      }
+      for (const b of saved ?? []) {
+        if (b.story_slug) protectedSlugs.add(b.story_slug);
+      }
+    }
+
+    const protectedExisting = existingRows.filter((r) => protectedSlugs.has(r.slug));
+    const remainingSlots = Math.max(0, DAILY_STORY_CAP - protectedExisting.length);
+
+    type RankedItem =
+      | { kind: 'existing'; id: string; score: number }
+      | { kind: 'new'; row: StoryInsert; score: number };
+
+    const pool: RankedItem[] = [
+      ...existingRows
+        .filter((r) => !protectedSlugs.has(r.slug))
+        .map((r) => ({
+          kind: 'existing' as const,
+          id: r.id,
+          score: scoreDigestStory(toDigestScorable(r)),
+        })),
+      ...dateCandidates.map((row) => ({
+        kind: 'new' as const,
+        row,
+        score: scoreDigestStory(toDigestScorable(row)),
+      })),
+    ].sort((a, b) => b.score - a.score);
+
+    const winners = pool.slice(0, remainingSlots);
+    const winnerExistingIds = new Set(
+      winners.filter((w): w is Extract<RankedItem, { kind: 'existing' }> => w.kind === 'existing').map((w) => w.id),
+    );
+    const displacedIds = existingRows
+      .filter((r) => !protectedSlugs.has(r.slug) && !winnerExistingIds.has(r.id))
+      .map((r) => r.id);
+
+    if (displacedIds.length > 0) {
+      const { error: delErr } = await supabase.from('stories').delete().in('id', displacedIds);
+      if (delErr) errors.push(`Failed to trim low-score stories for ${eventDate}: ${delErr.message}`);
+    }
+
+    for (const w of winners) {
+      if (w.kind === 'new') accepted.push(w.row);
+    }
+  }
+
+  return accepted;
+}
+
 /**
  * Fetch every feed -> normalize -> dedupe against already-published rows ->
  * insert new items -> extract article bodies for rows that still need one ->
@@ -232,7 +363,7 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
     // 4. Insert only the new rows (service role bypasses RLS). The company
     //    label is derived once here; enrichStories re-derives it with the body
     //    after extraction, mirroring what read-time extraction used to do.
-    const rows: StoryInsert[] = toInsert.map((s) => ({
+    const candidateRows: StoryInsert[] = toInsert.map((s) => ({
       slug: s.slug,
       title: s.title,
       summary: s.summary,
@@ -246,6 +377,7 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
       status: 'published',
       published_at: s.published_at ?? null,
     }));
+    const rows = await applyDailyCapForInserts(supabase, candidateRows, errors);
 
     if (rows.length > 0) {
       const { error: insertErr } = await supabase.from('stories').insert(rows);
@@ -653,32 +785,45 @@ async function summarizeStories(
     return { summarized: 0, remaining: 0, rateLimited: false };
   }
 
-  const rows = (data ?? []) as SummaryRow[];
+  const rows = ((data ?? []) as SummaryRow[]).sort((a, b) => {
+    const scoreA = scoreDigestStory(toDigestScorable({ ...a, slug: a.id, event_date: '' }));
+    const scoreB = scoreDigestStory(toDigestScorable({ ...b, slug: b.id, event_date: '' }));
+    return scoreB - scoreA;
+  });
+  const llmTopLimit = (() => {
+    const raw = Number(process.env.INGEST_LLM_TOP_LIMIT);
+    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 25;
+  })();
+  let llmCallsUsed = 0;
   let cursor = 0;
   let summarized = 0;
   let rateLimited = false;
-  // If the LLM provider is unreachable or rejects us, stop early instead of
-  // burning every row's retry budget (and DB writes) on it.
+  // If the LLM provider is unreachable or rejects us, stop calling it and fall
+  // back to the zero-cost extractive summarizer for remaining deckless rows.
   let providerFailures = 0;
   let providerDown = false;
   let lastCallAt = 0;
 
   const worker = async () => {
     while (cursor < rows.length) {
-      if (providerDown) return;
       const row = rows[cursor++];
-      if (llmAvailable) {
+      const useLlm = llmAvailable && !providerDown && llmCallsUsed < llmTopLimit;
+
+      if (useLlm) {
         const wait = lastCallAt + MIN_LLM_GAP_MS - Date.now();
         if (wait > 0) await sleep(wait);
         lastCallAt = Date.now();
+        llmCallsUsed++;
       }
-      const outcome = await summarizeArticle({
+
+      const input = {
         title: row.title,
         summary: row.summary,
         significance: row.significance,
         body: row.body,
         source: row.source,
-      });
+      };
+      const outcome = useLlm ? await summarizeArticle(input) : extractiveSummary(input);
       const now = new Date().toISOString();
 
       if (outcome.model) {
@@ -700,59 +845,73 @@ async function summarizeStories(
       }
 
       if (outcome.rateLimited) {
-        // The provider is throttling us. Give the row a fallback deck if it has
-        // none, but do NOT bump the attempt counter, so it can still be
-        // upgraded to an LLM summary on a later run.
+        // The provider is throttling us. Save the zero-cost extractive summary if
+        // the row has no deck, without bumping the attempt counter so it can be
+        // upgraded later.
         rateLimited = true;
         if (!row.deck && outcome.deck) {
           const { error: updateErr } = await supabase
-            .from('stories')
-            .update({ deck: outcome.deck, llm_generated_at: now })
-            .eq('id', row.id);
-          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
-        }
-        continue;
-      }
-
-      if (outcome.providerFailed) {
-        // The LLM is enabled but unreachable/rejecting us: this is not the
-        // row's fault, so leave its attempt budget alone. Backfill a fallback
-        // deck only if the row has none, then stop the pass once the provider
-        // is clearly down.
-        if (++providerFailures >= SUMMARY_PROVIDER_FAILURE_LIMIT) providerDown = true;
-        if (!row.deck && outcome.deck) {
-          const { error: updateErr } = await supabase
-            .from('stories')
-            .update({ deck: outcome.deck, llm_generated_at: now })
-            .eq('id', row.id);
-          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
-        }
-        if (providerDown) return;
-        continue;
-      }
-
-      // LLM not in play (no key) or it returned an unusable shape: the
-      // extractive fallback stands. Never overwrite a deck we already have;
-      // just count the try so a permanently failing row eventually drops out.
-      const { error: updateErr } = row.deck
-        ? await supabase
-            .from('stories')
-            .update({ summary_attempts: row.summary_attempts + 1 })
-            .eq('id', row.id)
-        : await supabase
             .from('stories')
             .update({
               deck: outcome.deck,
               key_points: outcome.keyPoints,
               why_it_matters: outcome.whyItMatters,
               brief: outcome.brief,
-              llm_model: null,
               llm_generated_at: now,
-              summary_attempts: row.summary_attempts + 1,
             })
             .eq('id', row.id);
-      if (updateErr) errors.push(`Failed to save summary for ${row.id}: ${updateErr.message}`);
-      else if (!row.deck) summarized++;
+          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
+          else summarized++;
+        }
+        continue;
+      }
+
+      if (outcome.providerFailed) {
+        // The LLM is enabled but unreachable/rejecting us: leave the attempt
+        // budget alone, backfill the extractive summary if needed, and switch
+        // remaining rows to zero-cost extractive once the provider is down.
+        if (++providerFailures >= SUMMARY_PROVIDER_FAILURE_LIMIT) providerDown = true;
+        if (!row.deck && outcome.deck) {
+          const { error: updateErr } = await supabase
+            .from('stories')
+            .update({
+              deck: outcome.deck,
+              key_points: outcome.keyPoints,
+              why_it_matters: outcome.whyItMatters,
+              brief: outcome.brief,
+              llm_generated_at: now,
+            })
+            .eq('id', row.id);
+          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
+          else summarized++;
+        }
+        continue;
+      }
+
+      // LLM not in play (no key or top-limit reached): save extractive summary
+      // for deckless rows; skip bumping attempts if we only skipped LLM to save cost.
+      if (!row.deck && outcome.deck) {
+        const { error: updateErr } = await supabase
+          .from('stories')
+          .update({
+            deck: outcome.deck,
+            key_points: outcome.keyPoints,
+            why_it_matters: outcome.whyItMatters,
+            brief: outcome.brief,
+            llm_model: null,
+            llm_generated_at: now,
+            ...(llmAvailable ? {} : { summary_attempts: row.summary_attempts + 1 }),
+          })
+          .eq('id', row.id);
+        if (updateErr) errors.push(`Failed to save summary for ${row.id}: ${updateErr.message}`);
+        else summarized++;
+      } else if (!llmAvailable) {
+        const { error: updateErr } = await supabase
+          .from('stories')
+          .update({ summary_attempts: row.summary_attempts + 1 })
+          .eq('id', row.id);
+        if (updateErr) errors.push(`Failed to update summary attempts for ${row.id}: ${updateErr.message}`);
+      }
     }
   };
 

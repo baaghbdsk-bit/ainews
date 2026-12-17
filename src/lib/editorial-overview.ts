@@ -26,7 +26,10 @@ export function cleanTitleEditorial(title: string): string {
  * Accurately detects the primary entity or lab behind a story from the headline.
  */
 export function detectRealEntityEditorial(title: string, fallbackCompany?: string): string {
-  const t = (title || '').toLowerCase();
+  const t = (title || '')
+    .toLowerCase()
+    .replace(/\b(?:openai|google\s+deepmind|deepmind|google|anthropic|meta|nvidia|deepseek|mistral|microsoft|apple|xai|amazon|aws)[-\s]?level\b/gi, ' ')
+    .replace(/\b(?:rival(?:ing|s)?|beat(?:s|ing)?|outperform(?:s|ing)?|compar(?:ed|ing)\s+to)\s+(?:openai|google\s+deepmind|deepmind|google|anthropic|meta|nvidia|deepseek|mistral|microsoft|apple|xai)\b/gi, ' ');
   if (t.includes('asml')) return 'ASML';
   if (t.includes('tsmc')) return 'TSMC';
   if (t.includes('nvidia') || t.includes('blackwell') || t.includes('rubin')) return 'NVIDIA';

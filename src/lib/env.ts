@@ -90,7 +90,7 @@ export function llmApiKey(): string | undefined {
 
 /** Model id used for the primary LLM provider. */
 export function llmModel(): string {
-  return clean(process.env.LLM_MODEL ?? process.env.OPENCODE_MODEL) ?? 'gemini-3.5-flash-lite';
+  return clean(process.env.LLM_MODEL ?? process.env.OPENCODE_MODEL) ?? 'gemini-2.5-flash-lite';
 }
 
 /** Base URL of the primary OpenAI-compatible API (without a trailing slash). */

@@ -17,7 +17,7 @@ const NO_BOOKMARKS = new Set<string>();
  * the sign-in choice instead of a silent no-op.
  */
 export function useBookmarks(): [Set<string>, (slug: string) => void, (slugs: Set<string>) => void] {
-  const { clientId, user, status } = useAuth();
+  const { clientId, user, status, openAuth } = useAuth();
   const store = useMemo(() => getBookmarkStore(clientId), [clientId]);
   const bookmarks = useBookmarkMirror(clientId);
 
@@ -28,17 +28,18 @@ export function useBookmarks(): [Set<string>, (slug: string) => void, (slugs: Se
 
   const toggleBookmark = useCallback(
     (slug: string) => {
+      if (status !== 'signed-in' || !user) {
+        showGuestNotice('Sign in to save stories.');
+        openAuth();
+        return;
+      }
+
       const current = store.read();
       if (current.has(slug)) current.delete(slug);
       else current.add(slug);
       store.write(current);
-
-      if (status !== 'signed-in' || !user) {
-        if (status === 'guest') showGuestNotice('Story saved locally. Sign in to sync across devices.');
-        return;
-      }
     },
-    [status, store, user],
+    [openAuth, status, store, user],
   );
 
   const replaceBookmarks = useCallback(
@@ -48,7 +49,7 @@ export function useBookmarks(): [Set<string>, (slug: string) => void, (slugs: Se
     [store],
   );
 
-  return [user || bookmarks.size > 0 ? bookmarks : NO_BOOKMARKS, toggleBookmark, replaceBookmarks];
+  return [user && status === 'signed-in' ? bookmarks : NO_BOOKMARKS, toggleBookmark, replaceBookmarks];
 }
 
 interface BookmarkButtonProps {
@@ -64,10 +65,11 @@ export function BookmarkButton({
   size = 'sm',
   className = '',
 }: BookmarkButtonProps) {
-  const { user, clientId, status } = useAuth();
+  const { user, clientId, status, openAuth } = useAuth();
   const store = useMemo(() => getBookmarkStore(clientId), [clientId]);
   const bookmarks = useBookmarkMirror(clientId);
-  const bookmarked = bookmarks.has(slug);
+  const isSignedIn = status === 'signed-in' && Boolean(user);
+  const bookmarked = isSignedIn && bookmarks.has(slug);
 
   // A signed-in reader's saved stories live on the account, so the local copy
   // is reconciled when the identity changes. The reconciliation is shared by
@@ -81,17 +83,18 @@ export function BookmarkButton({
     e.preventDefault();
     e.stopPropagation();
 
+    if (!isSignedIn) {
+      showGuestNotice('Sign in to save stories.');
+      openAuth();
+      return;
+    }
+
     const current = store.read();
     const wasBookmarked = current.has(slug);
     if (wasBookmarked) current.delete(slug);
     else current.add(slug);
     store.write(current);
     onBookmarkChange?.(slug, !wasBookmarked);
-
-    if (status !== 'signed-in' || !user) {
-      if (status === 'guest') showGuestNotice('Story saved locally. Sign in to sync across devices.');
-      return;
-    }
 
     // Keep the account in step, but never block the local change on it.
     try {

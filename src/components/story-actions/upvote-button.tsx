@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import { ChevronUp } from 'lucide-react';
 import { useAuth } from '@/lib/auth/store';
+import { showGuestNotice } from '@/components/auth/guest-notice';
 import { getVoteStore, useVoteMirror } from './vote-store';
 
 interface UpvoteButtonProps {
@@ -28,18 +29,23 @@ export function UpvoteButton({
   size = 'sm',
   className = '',
 }: UpvoteButtonProps) {
-  const { clientId, user } = useAuth();
+  const { clientId, user, status, openAuth } = useAuth();
   const store = useMemo(() => getVoteStore(clientId), [clientId]);
   const localVotes = useVoteMirror(clientId);
+  const isSignedIn = status === 'signed-in' && Boolean(user);
 
   // Compute baseline count: votes from all other readers excluding current user
   const effectiveBaseCount = useMemo(() => {
     if (explicitBaseCount !== undefined) return explicitBaseCount;
-    return initialVoted ? Math.max(0, initialCount - 1) : initialCount;
-  }, [explicitBaseCount, initialCount, initialVoted]);
+    return initialVoted && isSignedIn ? Math.max(0, initialCount - 1) : initialCount;
+  }, [explicitBaseCount, initialCount, initialVoted, isSignedIn]);
 
-  // Is this story currently voted by the user?
-  const isVoted = initialVoted !== undefined ? initialVoted : localVotes.has(slug);
+  // Is this story currently voted by the signed-in user?
+  const isVoted = isSignedIn
+    ? initialVoted !== undefined
+      ? initialVoted
+      : localVotes.has(slug)
+    : false;
 
   // Display count is 100% deterministic: baseline + 1 if voted, else baseline
   const displayCount = effectiveBaseCount + (isVoted ? 1 : 0);
@@ -57,6 +63,12 @@ export function UpvoteButton({
   const handleVote = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
+    if (!isSignedIn) {
+      showGuestNotice('Sign in to upvote stories.');
+      openAuth();
+      return;
+    }
 
     const nextVoted = !isVoted;
     const nextCount = effectiveBaseCount + (nextVoted ? 1 : 0);

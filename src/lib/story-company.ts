@@ -90,6 +90,15 @@ const COMPANY_PATTERNS = COMPANY_LIST.map((name) => ({
   re: new RegExp(`\\b${escapeRegExp(name.toLowerCase())}\\b`),
 }));
 
+const PRODUCT_TO_COMPANY: { company: string; re: RegExp }[] = [
+  { company: 'OpenAI', re: /\b(?:chatgpt|gpt(?:[-\s]?\d+(?:\.\d+)?)?|sora|dall-e)\b/ },
+  { company: 'Anthropic', re: /\bclaude\b/ },
+  { company: 'Google', re: /\bgemini\b/ },
+  { company: 'Meta', re: /\bllama\b/ },
+  { company: 'xAI', re: /\bgrok\b/ },
+  { company: 'Microsoft', re: /\bcopilot\b/ },
+];
+
 /**
  * Returns the best-matching company/organisation for a story, or `undefined`.
  * Longer names are checked first so "Google DeepMind" is preferred over "Google".
@@ -107,10 +116,15 @@ export function extractCompany(input: {
     input.source ?? '',
   ]
     .join(' ')
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/\b(?:openai|google\s+deepmind|deepmind|google|anthropic|meta|nvidia|deepseek|mistral|microsoft|apple|xai|amazon|aws)[-\s]?level\b/gi, ' ')
+    .replace(/\b(?:rival(?:ing|s)?|beat(?:s|ing)?|outperform(?:s|ing)?|compar(?:ed|ing)\s+to)\s+(?:openai|google\s+deepmind|deepmind|google|anthropic|meta|nvidia|deepseek|mistral|microsoft|apple|xai)\b/gi, ' ');
 
   for (const { name, re } of COMPANY_PATTERNS) {
     if (re.test(haystack)) return name;
+  }
+  for (const { company, re } of PRODUCT_TO_COMPANY) {
+    if (re.test(haystack)) return company;
   }
   return undefined;
 }

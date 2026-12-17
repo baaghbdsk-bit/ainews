@@ -1,8 +1,8 @@
-name: Ingest AI news (hourly)
+name: Ingest AI news (every 3 hours)
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '0 */3 * * *'
   workflow_dispatch:
 
 permissions:

@@ -196,6 +196,7 @@ export function deduplicateStories<
     source?: string | null;
     summary?: string | null;
     upvoteCount?: number;
+    coverageCount?: number;
   },
 >(stories: T[]): T[] {
   if (!stories || stories.length <= 1) return stories || [];
@@ -237,6 +238,15 @@ export function deduplicateStories<
     if (totalVotes > (finalStory.upvoteCount || 0)) {
       finalStory.upvoteCount = totalVotes;
     }
+    // Preserve how many stories/outlets covered this event so Top 5 can rank by buzz
+    const distinctSources = new Set(
+      cluster.items.map((it) => (it.source || '').trim().toLowerCase()).filter(Boolean),
+    ).size;
+    const maxExistingCoverage = cluster.items.reduce(
+      (max, it) => Math.max(max, it.coverageCount || 1),
+      1,
+    );
+    finalStory.coverageCount = Math.max(maxExistingCoverage, distinctSources, cluster.items.length);
     return finalStory;
   });
 }

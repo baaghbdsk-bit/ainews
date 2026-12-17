@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ExploreTabs } from "@/components/explore-tabs";
+import { getTimelinePage } from "@/lib/timeline";
 
 export const metadata: Metadata = {
   title: "Trending AI News & Community Upvotes — NeuBench",
@@ -18,6 +19,10 @@ export const metadata: Metadata = {
 
 export const revalidate = 60;
 
-export default function TrendingPage() {
-  return <ExploreTabs initialView="trending" stories={[]} />;
+export default async function TrendingPage() {
+  const initialStories = await getTimelinePage({}, 0, 200)
+    .then((page) => page.stories)
+    .catch(() => []);
+
+  return <ExploreTabs initialView="trending" stories={initialStories} />;
 }

@@ -32,7 +32,7 @@ export function FeedbackConnectMainView() {
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [, startTransition] = useTransition();
-  const { status: authStatus, user: authUser } = useAuth();
+  const { status: authStatus, user: authUser, openAuth } = useAuth();
 
   const githubUrl = 'https://github.com/baaghbdsk-bit/ainews';
   const instagramUrl = process.env.NEXT_PUBLIC_INSTAGRAM_URL || 'https://www.instagram.com';
@@ -41,7 +41,8 @@ export function FeedbackConnectMainView() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (authStatus !== 'signed-in' || !authUser) {
-      if (authStatus === 'guest') showGuestNotice('Sign in to send feedback.');
+      showGuestNotice('Sign in to send feedback.');
+      openAuth();
       return;
     }
     if (comment.trim().length < 3) {

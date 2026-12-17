@@ -62,12 +62,14 @@ export const FEEDS: FeedSource[] = [
   // Google News merged feeds — derived from DISCOVERY_QUERIES, filtered for quality.
   // Each query becomes a live Google News RSS search feed.
   ...GOOGLE_NEWS_QUERIES,
+  // Real-time community trending signal (free Hacker News front-page AI stories).
+  { name: 'Hacker News AI', url: 'https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=40', topic: 'Products' },
 ];
 
-const FETCH_TIMEOUT_MS = 3000;
+const FETCH_TIMEOUT_MS = 6000;
 // One retry absorbs transient upstream hiccups without letting a slow or dead
 // feed stall the batch (all feeds load in parallel) for long.
-const MAX_FETCH_ATTEMPTS = 1;
+const MAX_FETCH_ATTEMPTS = 2;
 const RETRY_BACKOFF_MS = 400;
 // Raw feed XML goes into the fetch Data Cache (unlike the in-memory `use cache`
 // entries, it persists across serverless instances and deploys), so timeline
@@ -266,7 +268,27 @@ export function extractItems(parsed: Record<string, unknown>): RawItem[] {
   return [];
 }
 
-export function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
+export const AI_RELEVANCE_PATTERN =
+  /\b(?:ai|a\.i\.|artificial intelligence|machine learning|deep learning|neural|llm|llms|gpt(?:[-\s]?\d+)?|chatgpt|sora|openai|anthropic|claude|google deepmind|deepmind|gemini|llama|mistral|deepseek|qwen|kimi|grok|hugging ?face|transformer|diffusion|foundation model|reasoning model|language model|multimodal|agentic|ai agent|copilot|semiconductor|chip|chips|silicon|gpu|gpus|nvidia|amd|intel|tsmc|asml|blackwell|rubin|tpu|datacenter|data center|compute|aws|azure|vertex ai|cloud|quantum|cybersecurity|zero[- ]day|inference|pre-training|post-training|fine-tuning|rlhf|alignment|ai safety|ai act|robotics|autonomous)\b/i;
+
+const NON_AI_STOCK_OR_FLUFF =
+  /\b(?:24\/7 wall st|motley fool|zacks|investorplace|stock split|dividend yield|price target|buy or sell|should you buy|advertising business)\b/i;
+
+/**
+ * Filters out non-AI corporate/stock/consumer-tech noise so the database and
+ * timeline stay strictly focused on AI, AI infrastructure, research, and policy.
+ */
+export function isAiRelevantStory(input: {
+  title: string;
+  summary?: string | null;
+  source?: string | null;
+}): boolean {
+  const combined = `${input.title || ''} ${input.summary || ''} ${input.source || ''}`;
+  if (NON_AI_STOCK_OR_FLUFF.test(combined)) return false;
+  return AI_RELEVANCE_PATTERN.test(`${input.title || ''} ${input.summary || ''}`);
+}
+
+function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
   const title = stripHtml(textOf(item.title));
   const link = toHttpsUrl(textOf(item.link) || atomLink(item));
   const dateRaw =
@@ -302,6 +324,9 @@ export function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
     year: 'numeric',
   });
   const resolvedSummary = thinSummary ? `${title} — announced via ${feed.name} on ${when}.` : summary;
+  if (!isAiRelevantStory({ title, summary: resolvedSummary, source: feed.name })) {
+    return null;
+  }
   const topic = classifyStoryTopic({
     title,
     summary: resolvedSummary,
@@ -405,10 +430,81 @@ async function fetchFeedXml(url: string, fresh: boolean): Promise<string | null>
   return null;
 }
 
+const HN_AI_PATTERN =
+  /\b(?:ai|artificial intelligence|openai|gpt(?:[-\s]?\d+)?|chatgpt|sora|anthropic|claude|gemini|deepmind|llm|llms|deepseek|llama|mistral|nvidia|machine learning|reasoning model|agentic)\b/i;
+
+async function loadHackerNewsAiFeed(feed: FeedSource, fresh: boolean): Promise<Story[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(feed.url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'ainews-ingest/1.0' },
+      ...(fresh
+        ? { cache: 'no-store' as const }
+        : { next: { revalidate: FEED_REVALIDATE_SECONDS, tags: [AI_NEWS_TAG] } }),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      hits?: Array<{
+        objectID?: string;
+        title?: string;
+        url?: string;
+        points?: number;
+        created_at?: string;
+      }>;
+    };
+    const today = todayMidnight();
+    const stories: Story[] = [];
+    for (const hit of data.hits ?? []) {
+      const title = (hit.title ?? '').trim();
+      const link = (hit.url ?? '').trim();
+      if (!title || !link || !link.startsWith('https://')) continue;
+      if (!HN_AI_PATTERN.test(title)) continue;
+      if ((hit.points ?? 0) < 40) continue;
+
+      const parsedDate = hit.created_at ? new Date(hit.created_at) : null;
+      const eventDate =
+        parsedDate && !Number.isNaN(parsedDate.getTime())
+          ? parsedDate.toISOString().slice(0, 10)
+          : today.toISOString().slice(0, 10);
+      if (new Date(eventDate + 'T00:00:00Z') > today) continue;
+
+      const slug = `${slugify(title).slice(0, 70)}-${eventDate}-${shortHash(link)}`;
+      const summary = `${title} — trending on Hacker News (${hit.points} points).`;
+      const topic = classifyStoryTopic({ title, summary, fallbackTopic: feed.topic });
+      stories.push({
+        id: slug,
+        slug,
+        title: truncate(title, 255),
+        summary: truncate(summary, 1000),
+        significance: '',
+        source: feed.name,
+        source_url: link,
+        image_url: null,
+        topic,
+        event_date: eventDate,
+        published_at: null,
+        status: 'published',
+      });
+    }
+    return stories;
+  } catch (err) {
+    console.warn('Failed to fetch Hacker News AI feed:', err);
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function loadFeed(
   feed: FeedSource,
   options: { fresh?: boolean } = {},
 ): Promise<Story[]> {
+  if (feed.url.startsWith('https://hn.algolia.com/')) {
+    return loadHackerNewsAiFeed(feed, options.fresh ?? false);
+  }
+
   const xml = await fetchFeedXml(feed.url, options.fresh ?? false);
   if (!xml) return [];
 

@@ -1,6 +1,7 @@
 import { extractFromHtml } from '@extractus/article-extractor';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { resolvePublisherUrl } from '@/lib/discovery/google-news';
 
 /**
  * Fetch a story's source page and extract its article text — zero cost, no API
@@ -310,9 +311,27 @@ async function fetchHtml(url: string): Promise<FetchResult> {
       if (declared > MAX_HTML_BYTES) return { kind: 'unavailable' };
 
       const html = await res.text();
-      return html.length > MAX_HTML_BYTES
-        ? { kind: 'unavailable' }
-        : { kind: 'ok', html, finalUrl: current.toString() };
+      if (html.length > MAX_HTML_BYTES) return { kind: 'unavailable' };
+
+      if (current.hostname === 'news.google.com') {
+        const decoded = await resolvePublisherUrl(current.toString(), html, {
+          fetchImpl: fetch,
+          timeoutMs: 5000,
+          maxAttempts: 1,
+          baseBackoffMs: 250,
+        });
+        if (decoded) {
+          try {
+            current = new URL(decoded);
+            continue;
+          } catch {
+            return { kind: 'unavailable' };
+          }
+        }
+        return { kind: 'unavailable' };
+      }
+
+      return { kind: 'ok', html, finalUrl: current.toString() };
     }
 
     console.warn(`Too many redirects while fetching: ${url}`);

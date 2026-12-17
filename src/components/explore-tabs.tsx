@@ -7,7 +7,7 @@ import { AccountButton } from '@/components/auth/account-button';
 import { BookmarkButton, ShareButton, UpvoteButton } from '@/components/story-actions';
 import { useVoteMirror } from '@/components/story-actions/vote-store';
 import { useAuth } from '@/lib/auth/store';
-import { selectDigestHighlights } from '@/lib/digest-priority';
+import { scoreDigestStory, selectDigestHighlights } from '@/lib/digest-priority';
 import { deduplicateStories } from '@/lib/story-dedup';
 import { extractCompany } from '@/lib/story-company';
 import { colorForTopic } from '@/lib/story-colors';
@@ -16,10 +16,9 @@ import { FilterSelect, type FilterOption } from '@/components/filter-select';
 import {
   cleanTitleEditorial,
   detectRealEntityEditorial,
-  generateFiveToEightLineOverviewEditorial,
-  generateTriadOverviewEditorial,
-  generateFiveSecondDayPoints,
   extractImpactChips,
+  generateFiveSecondDayPoints,
+  generateFiveToEightLineOverviewEditorial,
 } from '@/lib/editorial-overview';
 import {
   ChevronLeft,
@@ -309,6 +308,44 @@ export function cleanExecutiveText(text: string, title?: string): string {
   return cleaned;
 }
 
+/**
+ * Picks the best real summary for a card while suppressing lines that merely
+ * repeat or truncate the story headline.
+ */
+export function resolveCardSummary(story: {
+  title: string;
+  summary?: string | null;
+  deck?: string | null;
+  whyItMatters?: string | null;
+  significance?: string | null;
+}): string {
+  const normalizeForCompare = (value: string) =>
+    cleanTitleOnly(value)
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normTitle = normalizeForCompare(story.title || '');
+  const isDuplicateOfTitle = (text: string) => {
+    const normText = normalizeForCompare(text);
+    if (!normText || normText.length < 16) return true;
+    if (!normTitle) return false;
+    if (normText === normTitle || normTitle.startsWith(normText)) return true;
+    if (normText.startsWith(normTitle) && normText.length <= normTitle.length + 30) return true;
+    return false;
+  };
+
+  const primary = cleanSummaryText(story.deck || story.summary || '');
+  if (primary && !isDuplicateOfTitle(primary)) return primary;
+
+  const secondary = cleanSummaryText(story.whyItMatters || story.significance || '');
+  if (secondary && !isDuplicateOfTitle(secondary)) return secondary;
+
+  // Fallback so cards with headline-only RSS rows never render blank.
+  return generateFiveToEightLineOverviewEditorial(story as TimelineStoryDisplay);
+}
+
 export function getTopicSlug(topic?: string): string {
   if (!topic) return 'products';
   const t = topic.toLowerCase();
@@ -345,15 +382,14 @@ export function getEntitySlug(entity?: string): string {
 }
 
 export function generateCleanOverview(s: TimelineStoryDisplay): string {
-  return generateFiveToEightLineOverviewEditorial(s);
+  return cleanSummaryText(s.deck || s.summary || '');
 }
 
 /**
- * Generates an in-depth, structured 5 to 8 line executive overview for the Top 10 highlights,
- * explaining what happened, technical mechanics, strategic importance, and forward outlook.
+ * Returns the story's cleaned real summary/deck for highlights.
  */
 export function generateFiveToEightLineOverview(story: TimelineStoryDisplay): string {
-  return generateFiveToEightLineOverviewEditorial(story);
+  return cleanSummaryText(story.deck || story.summary || '');
 }
 
 /**
@@ -1003,22 +1039,6 @@ export function ExploreTabs({
     }
   };
 
-  const handleShiftWeek = (weekOffset: number) => {
-    const monthIndex = MONTHS.findIndex(
-      (month) => month.name.toLowerCase() === selectedMonth.toLowerCase(),
-    );
-    const selectedDate = new Date(
-      Number(selectedYear),
-      monthIndex >= 0 ? monthIndex : 0,
-      Number(selectedDay),
-      12,
-    );
-    selectedDate.setDate(selectedDate.getDate() + weekOffset * 7);
-    resetFeedBatch(setSelectedYear, String(selectedDate.getFullYear()));
-    resetFeedBatch(setSelectedMonth, MONTHS[selectedDate.getMonth()].name);
-    resetFeedBatch(setSelectedDay, String(selectedDate.getDate()));
-  };
-
   const handleGoToToday = () => {
     const defaultMonthIdx = MONTHS.findIndex((m) => m.name.toLowerCase() === defaultMonth.toLowerCase());
     const todayKey = `${defaultYear}-${String(defaultMonthIdx >= 0 ? defaultMonthIdx + 1 : 11).padStart(2, '0')}-${String(defaultDay).padStart(2, '0')}`;
@@ -1033,58 +1053,31 @@ export function ExploreTabs({
     resetFeedBatch(setSelectedDay, defaultDay);
   };
 
-  // Weekly bounds calculation (resets Sunday midnight)
-  const weekBounds = useMemo(() => {
-    const mIdx = MONTHS.findIndex((m) => m.name.toLowerCase() === selectedMonth.toLowerCase());
-    const monthNum = mIdx >= 0 ? mIdx + 1 : 11;
-    const dNum = parseInt(selectedDay, 10) || 7;
-    const yNum = parseInt(selectedYear, 10) || 2026;
-    const selectedDate = new Date(yNum, monthNum - 1, dNum, 12, 0, 0);
-
-    const dayOfWeek = selectedDate.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
-    const startDate = new Date(selectedDate);
-    startDate.setDate(selectedDate.getDate() - dayOfWeek);
-    startDate.setHours(0, 0, 0, 0);
-
-    const endDate = new Date(startDate);
-    endDate.setDate(startDate.getDate() + 7);
-    endDate.setHours(0, 0, 0, 0);
-
+  // Monthly bounds calculation (current calendar month)
+  const monthBounds = useMemo(() => {
+    const mIdx = MONTHS.findIndex((m) => m.name.toLowerCase() === defaultMonth.toLowerCase());
+    const monthNum = mIdx >= 0 ? mIdx : 11;
+    const yNum = parseInt(defaultYear, 10) || 2026;
+    const startDate = new Date(yNum, monthNum, 1, 0, 0, 0, 0);
+    const endDate = new Date(yNum, monthNum + 1, 1, 0, 0, 0, 0);
     return { startDate, endDate };
-  }, [selectedYear, selectedMonth, selectedDay]);
+  }, [defaultYear, defaultMonth]);
 
-  const weekRangeStr = useMemo(() => {
-    const startM = MONTHS[weekBounds.startDate.getMonth()]?.name || selectedMonth;
-    const startD = String(weekBounds.startDate.getDate()).padStart(2, '0');
-    const endPrev = new Date(weekBounds.endDate);
-    endPrev.setDate(endPrev.getDate() - 1);
-    const endM = MONTHS[endPrev.getMonth()]?.name || selectedMonth;
-    const endD = String(endPrev.getDate()).padStart(2, '0');
-    const startYear = weekBounds.startDate.getFullYear();
-    const endYear = endPrev.getFullYear();
-    if (startYear === endYear) {
-      return `${startM} ${startD} to ${endM} ${endD}, ${startYear}`;
-    }
-    return `${startM} ${startD}, ${startYear} to ${endM} ${endD}, ${endYear}`;
-  }, [weekBounds, selectedMonth]);
+  const monthRangeStr = useMemo(() => {
+    const fullMonth =
+      MONTHS[monthBounds.startDate.getMonth()]?.fullName || defaultMonth;
+    return `${fullMonth} ${monthBounds.startDate.getFullYear()}`;
+  }, [monthBounds, defaultMonth]);
 
   // Trending items computed ONLY when view === 'trending'
   const trendingStories = useMemo(() => {
     if (view !== 'trending') return [];
 
-    // Filter ONLY voted stories FIRST: reduces 500 items down to the ~10-20 voted ones (<0.1ms)
-    const votedStories = trendingFeedStories.filter((s) => {
-      const userVoted = localVoteSlugs.has(s.slug);
-      return ((s.upvoteCount ?? 0) + (userVoted ? 1 : 0)) >= 1;
-    });
+    const startTime = monthBounds.startDate.getTime();
+    const endTime = monthBounds.endDate.getTime();
 
-    if (votedStories.length === 0) return [];
-
-    const startTime = weekBounds.startDate.getTime();
-    const endTime = weekBounds.endDate.getTime();
-
-    // Check weekly timeframe
-    let list = votedStories.filter((s) => {
+    // Include all stories from this month (upvotes + multi-outlet buzz)
+    let list = trendingFeedStories.filter((s) => {
       let storyTime: number;
       if (s.date && s.date.includes('-')) {
         const [y, m, d] = s.date.split('-').map(Number);
@@ -1098,7 +1091,13 @@ export function ExploreTabs({
       return storyTime >= startTime && storyTime < endTime;
     });
 
-    // Deduplicate only the small voted set (< 1ms execution)
+    // If this month has no stories yet (e.g. local dev seed data or start of month),
+    // fall back to the most recent available stories so Trending is never blank.
+    if (list.length === 0 && trendingFeedStories.length > 0) {
+      list = trendingFeedStories;
+    }
+
+    // Deduplicate and compute multi-outlet coverage buzz
     list = deduplicateStories(list);
 
     if (selectedCompany !== 'all') {
@@ -1119,14 +1118,19 @@ export function ExploreTabs({
       );
     }
 
-    return list.slice().sort((a, b) => {
-      const aVotes = (a.upvoteCount ?? 0) + (localVoteSlugs.has(a.slug) ? 1 : 0);
-      const bVotes = (b.upvoteCount ?? 0) + (localVoteSlugs.has(b.slug) ? 1 : 0);
-      const diff = bVotes - aVotes;
-      if (diff !== 0) return diff;
-      return (b.id || '').localeCompare(a.id || '');
-    });
-  }, [view, trendingFeedStories, weekBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
+    return list
+      .slice()
+      .sort((a, b) => {
+        const aVotes = (a.upvoteCount ?? 0) + (localVoteSlugs.has(a.slug) ? 1 : 0);
+        const bVotes = (b.upvoteCount ?? 0) + (localVoteSlugs.has(b.slug) ? 1 : 0);
+        const aScore = aVotes * 25 + scoreDigestStory(a);
+        const bScore = bVotes * 25 + scoreDigestStory(b);
+        const diff = bScore - aScore;
+        if (diff !== 0) return diff;
+        return (b.date || '').localeCompare(a.date || '');
+      })
+      .slice(0, 15);
+  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
 
   const renderFeedModeSwitcher = (className: string) => (
     <div className={`ex-feed-tab-switch ex-feed-mode-switcher ${className}`} role="tablist" aria-label="Feed mode">
@@ -1351,29 +1355,11 @@ export function ExploreTabs({
             <div className="ex-subtoolbar-inner">
               <div className={`ex-subtoolbar-left ${view === 'trending' ? 'is-trending' : ''}`}>
                 {view === 'trending' && (
-                  <div className="ex-week-range-control" aria-label={`Trending week: ${weekRangeStr}`}>
-                    <span className="ex-week-range-label">Trending week</span>
-                    <strong>{weekRangeStr}</strong>
-                    <div className="ex-date-stepper">
-                      <button
-                        type="button"
-                        className="ex-stepper-btn"
-                        onClick={() => handleShiftWeek(-1)}
-                        title="Previous week"
-                        aria-label="Previous week"
-                      >
-                        <ChevronLeft size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="ex-stepper-btn"
-                        onClick={() => handleShiftWeek(1)}
-                        title="Next week"
-                        aria-label="Next week"
-                      >
-                        <ChevronRight size={14} />
-                      </button>
-                    </div>
+                  <div className="ex-week-range-control" aria-label={`This month: ${monthRangeStr}`}>
+                    <TrendingUp size={14} className="ex-week-range-icon" aria-hidden="true" />
+                    <span className="ex-week-range-label">This Month</span>
+                    <span className="ex-week-range-divider" aria-hidden="true" />
+                    <time className="ex-week-range-dates">{monthRangeStr}</time>
                   </div>
                 )}
                 {/* Date Slider as it was earlier: Day, Month, Year hover popovers */}
@@ -1591,14 +1577,6 @@ export function ExploreTabs({
                 {view === 'latest' && (
                   renderFeedModeSwitcher('ex-subtoolbar-feed-switcher')
                 )}
-
-                {view === 'trending' && (
-                  <div className="ex-weekly-indicator" title="Weekly Trending Cycle: Resets Sunday Midnight">
-                    <TrendingUp size={13} style={{ color: 'var(--accent)' }} />
-                    <span className="ex-weekly-indicator-title">Weekly Top</span>
-                    <span className="ex-weekly-indicator-badge">Resets Sun 00:00</span>
-                  </div>
-                )}
               </div>
 
               <div className={`ex-subtoolbar-right ${isFiltersOpen ? 'is-mobile-filters-open' : ''}`}>
@@ -1675,7 +1653,7 @@ export function ExploreTabs({
         {view === 'trending' && (
           <div className="ex-page-heading">
             <h1>Trending AI News</h1>
-            <p>Stories gaining community attention this week.</p>
+            <p>Top stories gaining attention this month.</p>
           </div>
         )}
 
@@ -1796,7 +1774,8 @@ export function ExploreTabs({
                             const cleanTitle = cleanTitleEditorial(story.title);
                             const entity = detectRealEntityEditorial(story.title, story.company);
                             const topic = story.topic || 'Products';
-                            const summary = generateTriadOverviewEditorial(story);
+                            const summary = resolveCardSummary(story);
+                            const keyPoints = (story.keyPoints ?? []).filter(Boolean).slice(0, 3);
                             const chips = extractImpactChips(story);
                             const isLast = idx === topFive.length - 1;
 
@@ -1834,7 +1813,14 @@ export function ExploreTabs({
                                     <span>{cleanTitle}</span>
                                   </h3>
 
-                                  <p className="ex-panel-summary">{summary}</p>
+                                  {summary && <p className="ex-panel-summary">{summary}</p>}
+                                  {keyPoints.length > 0 && (
+                                    <ul className="ex-panel-keypoints">
+                                      {keyPoints.map((pt, pIdx) => (
+                                        <li key={pIdx}>{pt}</li>
+                                      ))}
+                                    </ul>
+                                  )}
 
                                   <div className="ex-panel-footer">
                                     <div className="ex-panel-footer-links">
@@ -1987,10 +1973,7 @@ export function ExploreTabs({
                                 {pagedAllDayStories.map((story, idx) => {
                                   const cleanTitle = cleanTitleOnly(story.title);
                                   const entity = detectRealEntityEditorial(story.title, story.company);
-                                  const cleanSummary =
-                                    story.summary && story.summary.length > 220
-                                      ? cleanSummaryText(story.summary)
-                                      : generateFiveToEightLineOverviewEditorial(story);
+                                  const cleanSummary = resolveCardSummary(story);
                                   const isLast = idx === pagedAllDayStories.length - 1;
 
                                   return (
@@ -2104,37 +2087,13 @@ export function ExploreTabs({
         {/* 2. TRENDING VIEW: Weekly Top */}
         {view === 'trending' && (
           <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 4px 14px', flexWrap: 'wrap', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <TrendingUp size={20} style={{ color: 'var(--accent)' }} />
-                <div>
-                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>Weekly Top AI Dispatches</h2>
-                  <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-                    Ranked by community upvotes and engagement
-                  </span>
-                </div>
-              </div>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--muted)' }}>
-                <span className="ex-weekly-indicator-badge">Resets Sunday 00:00</span>
-                <span aria-live="polite">
-                  {trendingFetchStatus === 'loading'
-                    ? 'Loading this week…'
-                    : trendingFetchStatus === 'error'
-                      ? 'Could not load this week'
-                      : `${trendingStories.length} dispatches this week`}
-                </span>
-              </div>
-            </div>
-
             {trendingFetchStatus === 'loading' ? (
               <div className="ex-empty ex-trending-empty" role="status" aria-live="polite" aria-busy="true">
                 <NeubenchSpinner size={24} strokeWidth={4.5} />
-                <p>Loading this week&apos;s trending stories…</p>
               </div>
             ) : trendingFetchStatus === 'error' ? (
               <div className="ex-empty ex-trending-empty" role="alert">
-                <h3>Trending stories could not load</h3>
-                <p>Check your connection, then try again.</p>
+                <h3>Could not load trending stories</h3>
                 <button
                   type="button"
                   className="ex-btn-primary"
@@ -2148,14 +2107,25 @@ export function ExploreTabs({
               </div>
             ) : trendingStories.length === 0 ? (
               <div className="ex-empty ex-trending-empty">
-                <TrendingUp size={24} style={{ opacity: 0.45 }} />
-                <h3>No trending dispatches this week</h3>
-                <p>
-                  Trending shows stories from this week after at least one community upvote. No stories meet that rule with the current filters.
-                </p>
-                <Link href="/latest" className="ex-btn-primary">
-                  Browse Latest Stories
-                </Link>
+                <TrendingUp size={22} style={{ opacity: 0.45 }} />
+                <h3>No matching stories</h3>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    className="ex-btn-primary"
+                    onClick={() => {
+                      resetFeedBatch(setSelectedCompany, 'all');
+                      resetFeedBatch(setSelectedTopic, 'all');
+                      resetFeedBatch(setSearchQuery, '');
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                ) : (
+                  <Link href="/latest" className="ex-btn-primary">
+                    Browse Latest
+                  </Link>
+                )}
               </div>
             ) : (
 
@@ -2163,10 +2133,7 @@ export function ExploreTabs({
               {trendingStories.map((story, idx) => {
                 const cleanTitle = cleanTitleOnly(story.title);
                 const entity = detectRealEntityEditorial(story.title, story.company);
-                const cleanSummary =
-                  story.summary && story.summary.length > 220
-                    ? cleanSummaryText(story.summary)
-                    : generateFiveToEightLineOverviewEditorial(story);
+                const cleanSummary = resolveCardSummary(story);
                 const isLast = idx === trendingStories.length - 1;
 
                 return (

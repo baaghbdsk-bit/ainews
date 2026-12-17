@@ -2,8 +2,8 @@ import type { StoryDisplay } from './timeline-shared.ts';
 import { areDuplicateStories, deduplicateStories } from './story-dedup.ts';
 
 const LAUNCH_LANGUAGE = /\b(?:introduce(?:s|d|ing)?|unveil(?:s|ed)?|release(?:s|d|ing)?|launch(?:es|ed|ing)?|announce(?:s|d|ing)?|debut(?:s|ed)?|ship(?:s|ped|ping)?|rolls?\s+out|now\s+available|acquires?|discloses?)\b/i;
-const TIER1_LABS = /\b(?:openai|google|deepmind|anthropic|meta|nvidia|deepseek|mistral|microsoft|apple|asml|tsmc|thinking machines|metr|xai)\b/i;
-const NAMED_FLAGSHIP_MODELS = /\b(?:gpt[-\s]?[56]|claude[-\s]?[34]|gemini[-\s]?[234]|deepseek[-\s]?(?:v[34]|r1)|llama[-\s]?[34]|mistral[-\s]?(?:large|pixtral)|grok[-\s]?[34]|qwen[-\s]?2\.5|inkling|codemender|genie[-\s]?4)\b/i;
+const TIER1_LABS = /\b(?:openai|gpt(?:[-\s]?\d+)?|chatgpt|sora|google|deepmind|gemini|anthropic|claude|meta|llama|nvidia|deepseek|mistral|microsoft|apple|asml|tsmc|thinking machines|metr|xai|grok|qwen|kimi|perplexity|cohere)\b/i;
+const NAMED_FLAGSHIP_MODELS = /\b(?:gpt[-\s]?[56]|claude[-\s]?[345]|gemini[-\s]?[234]|deepseek[-\s]?(?:v[34]|r1)|llama[-\s]?[34]|mistral[-\s]?(?:large|pixtral)|grok[-\s]?[34]|qwen[-\s]?2\.5|inkling|codemender|genie[-\s]?4)\b/i;
 const HIGH_IMPACT_THEMES = /\b(?:billion|trillion|ipo|valuation|funding round|mega-round|exploit|vulnerabilit(?:y|ies)|cyber|kernel|linux|firefox|sell-off|plunge|rout|semiconductor|nasdaq|zero[- ]day|breakthrough|benchmark|supercluster|blackwell|quantum|open[- ]weights?|radar|conductor|fleet)\b/i;
 const NICHE_FLUFF_NOISE = /\b(?:shopify|crm|ecommerce|e-commerce|avatar|golfwiz|flipsnack|cult\.fit|signups|webinar|student|protest|school|children|lawsuit|certificate|p&c agencies|insurgrid|resignation of director|course|podcast|how to|guide|tutorial|opinion|local city|council|book|hotel|travel agent|campus|protest)\b/i;
 const ROUTINE_LANGUAGE = /\b(?:customer story|case study|partners?\s+to|integrat(?:es|ed|ing)|pricing|tutorial|guide|webinar|community|newsletter)\b/i;
@@ -31,9 +31,22 @@ export function scoreDigestStory(story: StoryDisplay, recencyIndex = 0): number 
   const isTier1 = TIER1_LABS.test(story.company || '') || TIER1_LABS.test(title);
   if (isTier1) score += 35;
 
-  // 2. Named Frontier Flagship Models
+  // 2. Named Frontier Flagship Models OR any Tier-1 Lab Launch (catches new codenames like "Skydive")
   if (NAMED_FLAGSHIP_MODELS.test(title)) score += 30;
+  else if (isTier1 && LAUNCH_LANGUAGE.test(title)) score += 24;
   else if (NAMED_FLAGSHIP_MODELS.test(text)) score += 15;
+
+  // 3. Multi-source coverage buzz (stories covered by multiple outlets today)
+  const coverageCount = story.coverageCount ?? 1;
+  if (coverageCount >= 2) {
+    score += Math.min(50, (coverageCount - 1) * 14);
+  }
+
+  // 4. Community upvote signal
+  const upvotes = (story as { upvoteCount?: number }).upvoteCount ?? 0;
+  if (upvotes > 0) {
+    score += Math.min(25, upvotes * 2);
+  }
 
   // 3. High-Impact Industry / Technical Shockwaves
   if (HIGH_IMPACT_THEMES.test(title)) score += 25;

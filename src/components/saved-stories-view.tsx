@@ -7,11 +7,8 @@ import { BookmarkButton, ShareButton, UpvoteButton, useBookmarks } from '@/compo
 import { useAuth } from '@/lib/auth/store';
 import type { TimelineStoryDisplay } from '@/lib/timeline';
 import { NeubenchLoadingLogo } from '@/components/loading';
-import {
-  generateFiveToEightLineOverviewEditorial,
-  cleanTitleEditorial,
-} from '@/lib/editorial-overview';
-import { cleanSummaryText } from '@/components/explore-tabs';
+import { cleanTitleEditorial } from '@/lib/editorial-overview';
+import { resolveCardSummary } from '@/components/explore-tabs';
 
 interface SavedStoriesResult {
   key: string;
@@ -238,10 +235,7 @@ export function SavedStoriesView() {
           <div className="ex-timeline-panels-list" aria-label="Saved AI Dispatches">
             {savedStories.map((story, index) => {
               const cleanTitle = cleanTitleEditorial(story.title);
-              const cleanSummary =
-                story.summary && story.summary.length > 220
-                  ? cleanSummaryText(story.summary)
-                  : generateFiveToEightLineOverviewEditorial(story);
+              const cleanSummary = resolveCardSummary(story);
 
               return (
               <article key={story.id || story.slug} className="ex-timeline-panel-item">

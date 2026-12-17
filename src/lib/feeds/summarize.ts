@@ -321,7 +321,7 @@ function buildUserPrompt(input: SummaryInput): string {
     bodyText,
     '',
     'Return a single JSON object with exactly these keys:',
-    '- "deck": 2-4 plain-text sentences (<= 600 characters) giving a reader the full context of this story.',
+    '- "deck": 3-4 plain-text sentences (<= 650 characters) giving a clear, self-contained overview: what happened or launched, who/when (if stated), key technical or business details, and its practical impact.',
     '- "keyPoints": an array of 3-4 short plain-text bullet strings (<= 140 characters each).',
     '- "whyItMatters": 1-2 plain-text sentences on why this matters for the AI industry.',
     '- "brief": a 600-900 word professional article as continuous prose (6-10 paragraphs, blank-line separated). Strong lede, context, key details, implications. No markdown, no headings, no title line. Attribute claims to the source where natural.',
