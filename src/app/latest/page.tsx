@@ -19,10 +19,22 @@ export const metadata: Metadata = {
 
 export const revalidate = 60;
 
-export default async function LatestPage() {
+export default async function LatestPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ mode?: string }>;
+}) {
+  const params = searchParams ? await searchParams : {};
+  const initialMode =
+    params?.mode === "all"
+      ? "all"
+      : params?.mode === "foryou"
+        ? "foryou"
+        : "highlight";
+
   const initialStories = await getTimelinePage({}, 0, 50)
     .then((page) => page.stories)
     .catch(() => []);
 
-  return <ExploreTabs initialView="latest" stories={initialStories} />;
+  return <ExploreTabs initialView="latest" initialMode={initialMode} stories={initialStories} />;
 }

@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import type { TimelineStoryDisplay } from '@/lib/timeline';
 import { AccountButton } from '@/components/auth/account-button';
 import { BookmarkButton, ShareButton, UpvoteButton } from '@/components/story-actions';
 import { useVoteMirror } from '@/components/story-actions/vote-store';
 import { useAuth } from '@/lib/auth/store';
+import { createClient } from '@/lib/supabase/client';
 import { scoreDigestStory, selectDigestHighlights } from '@/lib/digest-priority';
 import { deduplicateStories } from '@/lib/story-dedup';
 import { extractCompany } from '@/lib/story-company';
@@ -89,7 +90,7 @@ function isModelStoryForBenchmarks(story: { title: string; topic?: string }): bo
 }
 
 const FOLLOW_LABS = ['OpenAI', 'Google', 'Anthropic', 'Meta', 'NVIDIA', 'DeepSeek', 'Mistral', 'Apple'] as const;
-const FOLLOW_TOPICS = ['Models', 'Products', 'Research', 'Dev Tools & Infra', 'Policy', 'Business'] as const;
+const FOLLOW_TOPICS = ['Models', 'Products', 'Research', 'Dev Tools & Infra', 'Policy', 'Business', 'Robotics'] as const;
 
 const TIMELINE_TOPICS = [
   'Models',
@@ -461,94 +462,216 @@ export function scoreStoryNotability(s: TimelineStoryDisplay): number {
 export function ExploreTabs({
   stories = [],
   initialView = 'latest',
+  initialMode = 'highlight',
 }: {
   stories?: TimelineStoryDisplay[];
   initialView?: 'latest' | 'trending';
+  initialMode?: 'highlight' | 'all' | 'foryou';
 }) {
   const view = initialView;
   const { clientId, user, status: authStatus, openAuth } = useAuth();
   const isSignedIn = authStatus === 'signed-in' && Boolean(user);
   const localVoteSlugs = useVoteMirror(clientId);
 
-  const [forYouOnly, setForYouOnly] = useState(false);
-  const effectiveForYou = isSignedIn && forYouOnly;
+  const [prevInitialMode, setPrevInitialMode] = useState<'highlight' | 'all' | 'foryou'>(initialMode);
+  const [feedMode, setFeedMode] = useState<'highlight' | 'all' | 'foryou'>(initialMode);
+  if (initialMode !== prevInitialMode) {
+    setPrevInitialMode(initialMode);
+    setFeedMode(initialMode);
+  }
+  const [prefsOpen, setPrefsOpen] = useState(true);
+  const [prefsSavedNotice, setPrefsSavedNotice] = useState(false);
+  const [keywordInput, setKeywordInput] = useState('');
   const [followingByUser, setFollowingByUser] = useState<
-    Record<string, { labs: string[]; topics: string[] }>
+    Record<string, { labs: string[]; topics: string[]; keywords: string[]; matchMode: 'all' | 'any' }>
   >({});
 
   const activeUserId = isSignedIn && user?.id ? user.id : '';
   const currentFollowing = useMemo(() => {
-    if (!activeUserId) return { labs: [] as string[], topics: [] as string[] };
+    const empty: { labs: string[]; topics: string[]; keywords: string[]; matchMode: 'all' | 'any' } = {
+      labs: [],
+      topics: [],
+      keywords: [],
+      matchMode: 'all',
+    };
+    if (!activeUserId) return empty;
     if (followingByUser[activeUserId]) return followingByUser[activeUserId];
-    if (typeof window === 'undefined') return { labs: [] as string[], topics: [] as string[] };
+
+    const metaLabs = Array.isArray(user?.user_metadata?.followed_labs)
+      ? (user.user_metadata.followed_labs as string[])
+      : null;
+    const metaTopics = Array.isArray(user?.user_metadata?.followed_topics)
+      ? (user.user_metadata.followed_topics as string[])
+      : null;
+    const metaKeywords = Array.isArray(user?.user_metadata?.followed_keywords)
+      ? (user.user_metadata.followed_keywords as string[])
+      : null;
+    const metaMatchMode: 'all' | 'any' = user?.user_metadata?.followed_match_mode === 'any' ? 'any' : 'all';
+    if (metaLabs || metaTopics || metaKeywords) {
+      return {
+        labs: metaLabs ?? [],
+        topics: metaTopics ?? [],
+        keywords: metaKeywords ?? [],
+        matchMode: metaMatchMode,
+      };
+    }
+
+    if (typeof window === 'undefined') return empty;
     try {
       const raw = localStorage.getItem(`neubench_following_${activeUserId}`);
       if (raw) {
-        const parsed = JSON.parse(raw) as { labs?: string[]; topics?: string[] };
+        const parsed = JSON.parse(raw) as {
+          labs?: string[];
+          topics?: string[];
+          keywords?: string[];
+          matchMode?: 'all' | 'any';
+        };
+        const storedMatchMode: 'all' | 'any' = parsed.matchMode === 'any' ? 'any' : 'all';
         return {
           labs: Array.isArray(parsed.labs) ? parsed.labs : [],
           topics: Array.isArray(parsed.topics) ? parsed.topics : [],
+          keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [],
+          matchMode: storedMatchMode,
         };
       }
     } catch {
       // Ignore storage errors
     }
-    return { labs: [] as string[], topics: [] as string[] };
-  }, [activeUserId, followingByUser]);
+    return empty;
+  }, [activeUserId, followingByUser, user]);
 
   const followedLabs = currentFollowing.labs;
   const followedTopics = currentFollowing.topics;
+  const followedKeywords = currentFollowing.keywords;
+  const forYouMatchMode = currentFollowing.matchMode;
+  const hasFollowingPrefs =
+    followedLabs.length > 0 || followedTopics.length > 0 || followedKeywords.length > 0;
+  const activePrefGroupCount =
+    (followedLabs.length > 0 ? 1 : 0) +
+    (followedTopics.length > 0 ? 1 : 0) +
+    (followedKeywords.length > 0 ? 1 : 0);
 
-  const persistFollowing = (nextLabs: string[], nextTopics: string[]) => {
+  const persistFollowing = (
+    nextLabs: string[],
+    nextTopics: string[],
+    nextKeywords: string[] = followedKeywords,
+    nextMatchMode: 'all' | 'any' = forYouMatchMode,
+  ) => {
     if (!activeUserId) return;
+    const payload = {
+      labs: nextLabs,
+      topics: nextTopics,
+      keywords: nextKeywords,
+      matchMode: nextMatchMode,
+    };
     setFollowingByUser((prev) => ({
       ...prev,
-      [activeUserId]: { labs: nextLabs, topics: nextTopics },
+      [activeUserId]: payload,
     }));
-    if (typeof window === 'undefined') return;
-    try {
-      localStorage.setItem(
-        `neubench_following_${activeUserId}`,
-        JSON.stringify({ labs: nextLabs, topics: nextTopics }),
-      );
-    } catch {
-      // Ignore storage errors
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(`neubench_following_${activeUserId}`, JSON.stringify(payload));
+      } catch {
+        // Ignore storage errors
+      }
     }
+  };
+
+  const syncFollowingToAccount = async (
+    labs: string[],
+    topics: string[],
+    keywords: string[],
+    matchMode: 'all' | 'any',
+  ) => {
+    const supabase = createClient();
+    if (supabase && isSignedIn) {
+      await supabase.auth.updateUser({
+        data: {
+          followed_labs: labs,
+          followed_topics: topics,
+          followed_keywords: keywords,
+          followed_match_mode: matchMode,
+        },
+      }).catch(() => undefined);
+    }
+  };
+
+  const savePreferencesToAccount = async () => {
+    persistFollowing(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
+    setPrefsOpen(false);
+    setPrefsSavedNotice(true);
+    setTimeout(() => setPrefsSavedNotice(false), 2500);
+    await syncFollowingToAccount(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
   };
 
   const toggleFollowLab = (lab: string) => {
     const next = followedLabs.includes(lab)
       ? followedLabs.filter((item) => item !== lab)
       : [...followedLabs, lab];
-    persistFollowing(next, followedTopics);
+    persistFollowing(next, followedTopics, followedKeywords, forYouMatchMode);
   };
 
   const toggleFollowTopic = (topic: string) => {
     const next = followedTopics.includes(topic)
       ? followedTopics.filter((item) => item !== topic)
       : [...followedTopics, topic];
-    persistFollowing(followedLabs, next);
+    persistFollowing(followedLabs, next, followedKeywords, forYouMatchMode);
+  };
+
+  const addFollowKeyword = () => {
+    const clean = keywordInput.trim().slice(0, 32);
+    if (!clean) return;
+    if (followedKeywords.some((k) => k.toLowerCase() === clean.toLowerCase())) {
+      setKeywordInput('');
+      return;
+    }
+    const next = [...followedKeywords, clean].slice(0, 8);
+    persistFollowing(followedLabs, followedTopics, next, forYouMatchMode);
+    setKeywordInput('');
+  };
+
+  const removeFollowKeyword = (kw: string) => {
+    const next = followedKeywords.filter((item) => item !== kw);
+    persistFollowing(followedLabs, followedTopics, next, forYouMatchMode);
+  };
+
+  const setForYouMatchMode = (nextMode: 'all' | 'any') => {
+    persistFollowing(followedLabs, followedTopics, followedKeywords, nextMode);
+    void syncFollowingToAccount(followedLabs, followedTopics, followedKeywords, nextMode);
+  };
+
+  const clearForYouPreferences = () => {
+    persistFollowing([], [], [], 'all');
+    setKeywordInput('');
+    void syncFollowingToAccount([], [], [], 'all');
   };
 
   const matchesForYou = useMemo(() => {
     return (s: TimelineStoryDisplay) => {
-      if (!effectiveForYou) return true;
-      if (followedLabs.length === 0 && followedTopics.length === 0) return true;
-      const labMatch =
-        followedLabs.length > 0 &&
-        followedLabs.some((lab) => {
-          const l = lab.toLowerCase();
-          return (
-            (s.company && s.company.toLowerCase().includes(l)) ||
-            s.title.toLowerCase().includes(l)
-          );
-        });
-      const topicMatch =
-        followedTopics.length > 0 &&
-        followedTopics.some((t) => s.topic?.toLowerCase() === t.toLowerCase());
-      return labMatch || topicMatch;
+      if (!hasFollowingPrefs) return true;
+      const checks: boolean[] = [];
+      if (followedLabs.length > 0) {
+        checks.push(
+          followedLabs.some((lab) => {
+            const l = lab.toLowerCase();
+            return (
+              (s.company && s.company.toLowerCase().includes(l)) ||
+              s.title.toLowerCase().includes(l)
+            );
+          }),
+        );
+      }
+      if (followedTopics.length > 0) {
+        checks.push(followedTopics.some((t) => s.topic?.toLowerCase() === t.toLowerCase()));
+      }
+      if (followedKeywords.length > 0) {
+        const haystack = `${s.title} ${s.summary || ''} ${s.company || ''}`.toLowerCase();
+        checks.push(followedKeywords.some((kw) => haystack.includes(kw.toLowerCase())));
+      }
+      if (checks.length === 0) return true;
+      return forYouMatchMode === 'any' ? checks.some(Boolean) : checks.every(Boolean);
     };
-  }, [effectiveForYou, followedLabs, followedTopics]);
+  }, [hasFollowingPrefs, followedLabs, followedTopics, followedKeywords, forYouMatchMode]);
 
   // Find current calendar date in the visitor's local timezone.
   const now = new Date();
@@ -616,16 +739,19 @@ export function ExploreTabs({
   );
   const [trendingRetryCount, setTrendingRetryCount] = useState(0);
 
-  // The Two-Tab Option: 'highlight' vs 'all' (Default: 'highlight')
-  const [feedMode, setFeedMode] = useState<'highlight' | 'all'>('highlight');
+  // Continuous multi-day stream for All Feed & For You tabs
+  const [streamStories, setStreamStories] = useState<TimelineStoryDisplay[]>(stories);
+  const [streamHasMore, setStreamHasMore] = useState<boolean>(stories.length >= 40);
+  const [isLoadingStream, setIsLoadingStream] = useState<boolean>(false);
 
-  // Progressive batch loading for All Feed (Loads 10 items initially, +10 on scroll)
-  const [visibleAllFeedCount, setVisibleAllFeedCount] = useState<number>(10);
+  // Progressive batch loading for All Feed / For You (Loads 15 items initially, +15 on scroll)
+  const [visibleAllFeedCount, setVisibleAllFeedCount] = useState<number>(15);
   const [isLoadingMoreBatches, setIsLoadingMoreBatches] = useState<boolean>(false);
   const infiniteScrollSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const [selectedTopic, setSelectedTopic] = useState<string>('all');
   const [selectedCompany, setSelectedCompany] = useState<string>('all');
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>('all');
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
@@ -768,8 +894,6 @@ export function ExploreTabs({
   const selectedDateKey = `${selectedYear}-${selectedMonthNum}-${selectedDayNum}`;
   const isLoadingHighlights =
     feedMode === 'highlight' && loadingFetchKey === `hl:${selectedDateKey}`;
-  const isLoadingAllFeed =
-    feedMode === 'all' && loadingFetchKey === `all:${selectedDateKey}`;
 
   // Automatically lazy-load dispatches when moving to any date
   // In Highlight Mode: loads ONLY the top 5 highlights and total count (fast, lightweight!)
@@ -982,16 +1106,105 @@ export function ExploreTabs({
     return Array.from(set).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
   }, [stories]);
 
+  const dateFilterOptions = useMemo<FilterOption[]>(() => {
+    const opts: FilterOption[] = [
+      { value: 'all', label: 'All Dates' },
+      { value: 'today', label: 'Today' },
+      { value: '7d', label: 'Last 7 Days' },
+      { value: '30d', label: 'Last 30 Days' },
+    ];
+    const monthKeys = new Set<string>();
+    const yearKeys = new Set<string>();
+    for (const s of streamStories) {
+      if (s.date && /^\d{4}-\d{2}/.test(s.date)) {
+        monthKeys.add(s.date.slice(0, 7));
+        yearKeys.add(s.date.slice(0, 4));
+      } else if (s.year) {
+        yearKeys.add(String(s.year));
+      }
+    }
+    const sortedMonths = Array.from(monthKeys).sort((a, b) => b.localeCompare(a)).slice(0, 12);
+    for (const ym of sortedMonths) {
+      const [y, m] = ym.split('-');
+      const mName = MONTHS[parseInt(m, 10) - 1]?.name || m;
+      opts.push({ value: `m:${ym}`, label: `${mName} ${y}` });
+    }
+    const sortedYears = Array.from(yearKeys).sort((a, b) => b.localeCompare(a));
+    for (const y of sortedYears) {
+      opts.push({ value: `y:${y}`, label: `Year ${y}` });
+    }
+    return opts;
+  }, [streamStories]);
+
   const isToday =
     selectedYear === defaultYear &&
     selectedMonth === defaultMonth &&
     String(selectedDay) === String(defaultDay);
   const hasActiveFilters =
-    selectedTopic !== 'all' || selectedCompany !== 'all' || searchQuery.trim().length > 0;
+    selectedTopic !== 'all' ||
+    selectedCompany !== 'all' ||
+    (feedMode !== 'highlight' && selectedDateFilter !== 'all') ||
+    searchQuery.trim().length > 0;
 
   // Filter and rank stories for the current selected date
   const { allDayStories, highlightStories, displayedStories } = useMemo(() => {
-    // 1. All Day stories: use dateAllCache or fallback to matching SSR stories for this date
+    const applyFilters = (items: TimelineStoryDisplay[]) => {
+      let filtered = items;
+      if (selectedTopic !== 'all') {
+        filtered = filtered.filter((s) => s.topic?.toLowerCase() === selectedTopic.toLowerCase());
+      }
+      if (selectedCompany !== 'all') {
+        filtered = filtered.filter((s) => s.company?.toLowerCase() === selectedCompany.toLowerCase());
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        filtered = filtered.filter(
+          (s) =>
+            s.title.toLowerCase().includes(q) ||
+            (s.summary && s.summary.toLowerCase().includes(q)) ||
+            (s.company && s.company.toLowerCase().includes(q)),
+        );
+      }
+      return filtered;
+    };
+
+    // 1. All Feed / For You: continuous multi-day stream across all dates
+    if (feedMode === 'all' || feedMode === 'foryou') {
+      let continuous = applyFilters(streamStories);
+      if (selectedDateFilter !== 'all') {
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const todayIso = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
+        if (selectedDateFilter === 'today') {
+          continuous = continuous.filter((s) => s.date === todayIso);
+        } else if (selectedDateFilter === '7d') {
+          const d7 = new Date(now.getTime() - 7 * 86400_000);
+          const d7Iso = `${d7.getUTCFullYear()}-${pad(d7.getUTCMonth() + 1)}-${pad(d7.getUTCDate())}`;
+          continuous = continuous.filter((s) => s.date >= d7Iso);
+        } else if (selectedDateFilter === '30d') {
+          const d30 = new Date(now.getTime() - 30 * 86400_000);
+          const d30Iso = `${d30.getUTCFullYear()}-${pad(d30.getUTCMonth() + 1)}-${pad(d30.getUTCDate())}`;
+          continuous = continuous.filter((s) => s.date >= d30Iso);
+        } else if (selectedDateFilter.startsWith('m:')) {
+          const ym = selectedDateFilter.slice(2);
+          continuous = continuous.filter((s) => s.date?.startsWith(ym));
+        } else if (selectedDateFilter.startsWith('y:')) {
+          const yr = selectedDateFilter.slice(2);
+          continuous = continuous.filter((s) => String(s.year) === yr || s.date?.startsWith(yr));
+        }
+      }
+      if (feedMode === 'foryou') {
+        continuous = continuous.filter(matchesForYou);
+      }
+      const dedupedStream = continuous.length > 0 ? deduplicateStories(continuous) : [];
+      return {
+        allDayStories: dedupedStream,
+        highlightStories: [],
+        displayedStories: dedupedStream,
+      };
+    }
+
+    // 2. Highlight mode: day-by-day Top 5 for selectedDateKey
     let rawList: TimelineStoryDisplay[] = [];
     if (dateAllCache[selectedDateKey]) {
       rawList = dateAllCache[selectedDateKey];
@@ -1007,69 +1220,58 @@ export function ExploreTabs({
       }
     }
 
-    let dayList = rawList;
-    if (dayList.length > 0) {
-      if (selectedTopic !== 'all') {
-        dayList = dayList.filter((s) => s.topic?.toLowerCase() === selectedTopic.toLowerCase());
-      }
-      if (selectedCompany !== 'all') {
-        dayList = dayList.filter((s) => s.company?.toLowerCase() === selectedCompany.toLowerCase());
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        dayList = dayList.filter(
-          (s) =>
-            s.title.toLowerCase().includes(q) ||
-            (s.summary && s.summary.toLowerCase().includes(q)) ||
-            (s.company && s.company.toLowerCase().includes(q)),
-        );
-      }
-      if (forYouOnly) {
-        dayList = dayList.filter(matchesForYou);
-      }
-    }
+    const dayList = rawList.length > 0 ? applyFilters(rawList) : [];
     const dedupedDayStories = dayList.length > 0 ? deduplicateStories(dayList) : [];
 
-    // 2. Highlight stories (prioritize dateHighlightsCache if available)
+    // Highlight stories (prioritize dateHighlightsCache if available)
     let highlights: TimelineStoryDisplay[] = [];
     if (dateHighlightsCache[selectedDateKey]?.stories?.length > 0) {
-      let hlList = dateHighlightsCache[selectedDateKey].stories;
-      if (selectedTopic !== 'all') {
-        hlList = hlList.filter((s) => s.topic?.toLowerCase() === selectedTopic.toLowerCase());
-      }
-      if (selectedCompany !== 'all') {
-        hlList = hlList.filter((s) => s.company?.toLowerCase() === selectedCompany.toLowerCase());
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        hlList = hlList.filter(
-          (s) =>
-            s.title.toLowerCase().includes(q) ||
-            (s.summary && s.summary.toLowerCase().includes(q)) ||
-            (s.company && s.company.toLowerCase().includes(q)),
-        );
-      }
-      if (forYouOnly) {
-        hlList = hlList.filter(matchesForYou);
-      }
+      const hlList = applyFilters(dateHighlightsCache[selectedDateKey].stories);
       highlights = hlList.slice(0, 5);
     } else if (dedupedDayStories.length > 0) {
       const digestRanked = selectDigestHighlights(dedupedDayStories, 5);
       highlights = digestRanked.length > 0 ? digestRanked : dedupedDayStories.slice(0, 5);
     }
 
-    const displayed = feedMode === 'highlight' ? highlights : dedupedDayStories;
-
     return {
       allDayStories: dedupedDayStories,
       highlightStories: highlights,
-      displayedStories: displayed,
+      displayedStories: highlights,
     };
-  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, searchQuery, feedMode, forYouOnly, matchesForYou]);
+  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, streamStories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, selectedDateFilter, searchQuery, feedMode, matchesForYou]);
 
-  // Infinite scroll IntersectionObserver: loads 10 more items when reaching sentinel
+  const loadMoreStream = useCallback(async () => {
+    if (isLoadingStream || !streamHasMore) return;
+    setIsLoadingStream(true);
+    try {
+      const res = await fetch(`/api/stories?offset=${streamStories.length}&limit=40`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { stories?: TimelineStoryDisplay[]; hasMore?: boolean };
+      if (Array.isArray(data.stories) && data.stories.length > 0) {
+        setStreamStories((prev) => {
+          const seen = new Set(prev.map((s) => s.slug || s.id));
+          const next = [...prev];
+          for (const item of data.stories ?? []) {
+            const k = item.slug || item.id;
+            if (!seen.has(k)) {
+              seen.add(k);
+              next.push(item);
+            }
+          }
+          return next;
+        });
+      }
+      setStreamHasMore(Boolean(data.hasMore));
+    } catch {
+      // Ignore transient network errors on scroll
+    } finally {
+      setIsLoadingStream(false);
+    }
+  }, [isLoadingStream, streamHasMore, streamStories.length]);
+
+  // Infinite scroll IntersectionObserver: loads +15 items and fetches older dates when near end
   useEffect(() => {
-    if (feedMode !== 'all') return;
+    if (feedMode !== 'all' && feedMode !== 'foryou') return;
     const sentinel = infiniteScrollSentinelRef.current;
     if (!sentinel) return;
 
@@ -1081,10 +1283,13 @@ export function ExploreTabs({
             if (prev < allDayStories.length) {
               setIsLoadingMoreBatches(true);
               setTimeout(() => setIsLoadingMoreBatches(false), 200);
-              return Math.min(prev + 10, allDayStories.length);
+              return Math.min(prev + 15, allDayStories.length);
             }
             return prev;
           });
+          if (visibleAllFeedCount + 15 >= allDayStories.length && streamHasMore) {
+            void loadMoreStream();
+          }
         }
       },
       { rootMargin: '250px' }
@@ -1092,7 +1297,7 @@ export function ExploreTabs({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [feedMode, allDayStories.length]);
+  }, [feedMode, allDayStories.length, visibleAllFeedCount, streamHasMore, loadMoreStream]);
 
   const fiveSecondPoints = useMemo(() => {
     return generateFiveSecondDayPoints(highlightStories);
@@ -1222,10 +1427,6 @@ export function ExploreTabs({
       );
     }
 
-    if (forYouOnly) {
-      list = list.filter(matchesForYou);
-    }
-
     return list
       .slice()
       .sort((a, b) => {
@@ -1238,70 +1439,20 @@ export function ExploreTabs({
         return (b.date || '').localeCompare(a.date || '');
       })
       .slice(0, 15);
-  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery, forYouOnly, matchesForYou]);
+  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
 
-  const renderFeedModeSwitcher = (className: string) => (
-    <div className={`ex-feed-tab-switch ex-feed-mode-switcher ${className}`} role="tablist" aria-label="Feed mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={feedMode === 'highlight'}
-        aria-label={`Highlights (${Math.min(5, highlightStories.length)})`}
-        className={`ex-feed-tab-btn ${feedMode === 'highlight' ? 'is-active' : ''}`}
-        onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
-      >
-        <Sparkles size={13} />
-        <span className="ex-feed-tab-label-desktop">
-          Highlight ({Math.min(5, highlightStories.length)})
-        </span>
-        <span className="ex-feed-tab-label-mobile">
-          Highlights ({Math.min(5, highlightStories.length)})
-        </span>
-        <span className="ex-feed-tab-label-header">Highlights</span>
-      </button>
-
-      <button
-        type="button"
-        role="tab"
-        aria-selected={feedMode === 'all'}
-        aria-label={`All Feed (${totalFeedCount})`}
-        className={`ex-feed-tab-btn ${feedMode === 'all' ? 'is-active' : ''}`}
-        onClick={() => resetFeedBatch(setFeedMode, 'all')}
-      >
-        <Layers size={13} />
-        <span className="ex-feed-tab-label-desktop">All Feed ({totalFeedCount})</span>
-        <span className="ex-feed-tab-label-mobile">Feed ({totalFeedCount})</span>
-        <span className="ex-feed-tab-label-header">Feed</span>
-      </button>
-
-      <button
-        type="button"
-        aria-pressed={effectiveForYou}
-        className={`ex-feed-tab-btn ex-foryou-btn ${effectiveForYou ? 'is-active' : ''}`}
-        title={isSignedIn ? 'Filter to your followed labs and topics' : 'Sign in to personalize your feed'}
-        onClick={() => {
-          if (!isSignedIn) {
-            openAuth();
-            return;
-          }
-          setForYouOnly((prev) => !prev);
-        }}
-      >
-        <BookmarkCheck size={13} />
-        <span>For You</span>
-      </button>
-    </div>
-  );
-
-  const activeFilterCount = Number(selectedCompany !== 'all') + Number(selectedTopic !== 'all');
+  const activeFilterCount =
+    Number(selectedCompany !== 'all') +
+    Number(selectedTopic !== 'all') +
+    Number(view === 'latest' && feedMode !== 'highlight' && selectedDateFilter !== 'all');
 
   return (
     <div className="ex-root">
       {/* Pinned Sticky Header */}
       <div className="ex-header-sticky">
-        <header className="ex-top">
+        <header className="ex-top topbar archive-topbar">
           <div className="ex-top-brand-row">
-            <Link href="/latest" className="ex-brand" aria-label="NEUBENCH, latest AI news" title="NEUBENCH latest AI news">
+            <Link href="/latest" className="ex-brand wordmark" aria-label="NEUBENCH, AI news" title="NEUBENCH AI news">
               <span className="neubench-logo-e" aria-hidden="true" style={{ width: 26, height: 30, display: 'inline-flex' }}>
                 <svg viewBox="0 0 65 72" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
               <rect className="neubench-logo-bar neubench-logo-bar--blue" x="0" y="0" width="65" height="16" rx="8" fill="#22E6FF" />
@@ -1310,12 +1461,6 @@ export function ExploreTabs({
                 </svg>
               </span>
             </Link>
-
-            {view === 'latest' && (
-              <div className="ex-mobile-feed-switcher">
-                {renderFeedModeSwitcher('ex-header-feed-switcher')}
-              </div>
-            )}
 
             <div className="ex-mobile-top-actions">
               <button
@@ -1378,38 +1523,112 @@ export function ExploreTabs({
             </div>
           )}
 
+          {view === 'latest' && (
+            <div className="ex-mobile-feed-switcher" role="tablist" aria-label="Feed view mode">
+              <div className="ex-mobile-feed-pills">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={feedMode === 'highlight'}
+                  className={`ex-mobile-feed-pill ${feedMode === 'highlight' ? 'is-active' : ''}`}
+                  onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
+                >
+                  Highlight
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={feedMode === 'all'}
+                  className={`ex-mobile-feed-pill ${feedMode === 'all' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    resetFeedBatch(setFeedMode, 'all');
+                    setVisibleAllFeedCount(15);
+                  }}
+                >
+                  All Feed
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={feedMode === 'foryou'}
+                  className={`ex-mobile-feed-pill ${feedMode === 'foryou' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    resetFeedBatch(setFeedMode, 'foryou');
+                    setVisibleAllFeedCount(15);
+                  }}
+                >
+                  For You
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="ex-tabs-track-wrap">
-            <nav className="ex-tabs" aria-label="Explorer sections">
-              <Link
-                href="/latest"
-                prefetch={false}
-                className={`ex-tab ex-tab-latest ${view === 'latest' ? 'active' : ''}`}
-              >
-                Latest
-              </Link>
+            <nav className="ex-tabs global-nav" aria-label="Explorer sections">
+              {view === 'latest' ? (
+                <>
+                  <button
+                    type="button"
+                    className={`ex-tab global-nav-link ${feedMode === 'highlight' ? 'active' : ''}`}
+                    aria-current={feedMode === 'highlight' ? 'page' : undefined}
+                    onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
+                  >
+                    Highlight
+                  </button>
+                  <button
+                    type="button"
+                    className={`ex-tab global-nav-link ${feedMode === 'all' ? 'active' : ''}`}
+                    aria-current={feedMode === 'all' ? 'page' : undefined}
+                    onClick={() => {
+                      resetFeedBatch(setFeedMode, 'all');
+                      setVisibleAllFeedCount(15);
+                    }}
+                  >
+                    All Feed
+                  </button>
+                  <button
+                    type="button"
+                    className={`ex-tab global-nav-link ${feedMode === 'foryou' ? 'active' : ''}`}
+                    aria-current={feedMode === 'foryou' ? 'page' : undefined}
+                    onClick={() => {
+                      resetFeedBatch(setFeedMode, 'foryou');
+                      setVisibleAllFeedCount(15);
+                    }}
+                  >
+                    For You
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link href="/latest" prefetch={false} className="ex-tab global-nav-link">
+                    Highlight
+                  </Link>
+                  <Link href="/latest?mode=all" prefetch={false} className="ex-tab global-nav-link">
+                    All Feed
+                  </Link>
+                  <Link href="/latest?mode=foryou" prefetch={false} className="ex-tab global-nav-link">
+                    For You
+                  </Link>
+                </>
+              )}
               <Link
                 href="/trending"
                 prefetch={false}
-                className={`ex-tab ex-tab-trending ${view === 'trending' ? 'active' : ''}`}
+                className={`ex-tab global-nav-link ${view === 'trending' ? 'active' : ''}`}
+                aria-current={view === 'trending' ? 'page' : undefined}
               >
                 Trending
               </Link>
-              <Link href="/saved" prefetch={false} className="ex-tab ex-tab-saved">
+              <Link href="/saved" prefetch={false} className="ex-tab global-nav-link">
                 Saved
               </Link>
-              <Link href="/benchmarks" prefetch={false} className="ex-tab ex-tab-benchmarks">
+              <Link href="/benchmarks" prefetch={false} className="ex-tab global-nav-link">
                 Benchmarks
-              </Link>
-              <Link href="/about" prefetch={false} className="ex-tab ex-tab-about">
-                About
-              </Link>
-              <Link href="/connect" prefetch={false} className="ex-tab ex-tab-connect">
-                Connect
               </Link>
             </nav>
           </div>
 
-          <div className="ex-desktop-top-actions">
+          <div className="ex-desktop-top-actions account-slot">
             {isSearchOpen ? (
               <div className="ex-header-search-wrap" ref={desktopSearchWrapRef}>
                 <Search size={14} className="ex-search-icon" />
@@ -1478,7 +1697,7 @@ export function ExploreTabs({
         {(view === 'latest' || view === 'trending') && (
           <div className="ex-subtoolbar">
             <div className="ex-subtoolbar-inner">
-              <div className={`ex-subtoolbar-left ${view === 'trending' ? 'is-trending' : ''}`}>
+              <div className={`ex-subtoolbar-left ${view === 'trending' || (view === 'latest' && feedMode !== 'highlight') ? 'is-trending' : ''}`}>
                 {view === 'trending' && (
                   <div className="ex-week-range-control" aria-label={`This month: ${monthRangeStr}`}>
                     <TrendingUp size={14} className="ex-week-range-icon" aria-hidden="true" />
@@ -1487,7 +1706,33 @@ export function ExploreTabs({
                     <time className="ex-week-range-dates">{monthRangeStr}</time>
                   </div>
                 )}
-                {/* Date Slider as it was earlier: Day, Month, Year hover popovers */}
+                {view === 'latest' && feedMode === 'all' && (
+                  <div className="ex-week-range-control">
+                    <Layers size={14} className="ex-week-range-icon" aria-hidden="true" />
+                    <span className="ex-week-range-label">All Dates</span>
+                    <span className="ex-week-range-divider" aria-hidden="true" />
+                    <span className="ex-week-range-dates">Newest First</span>
+                  </div>
+                )}
+                {view === 'latest' && feedMode === 'foryou' && (
+                  <div className="ex-week-range-control">
+                    <BookmarkCheck size={14} className="ex-week-range-icon" aria-hidden="true" />
+                    <span className="ex-week-range-label">For You</span>
+                    {isSignedIn && (
+                      <>
+                        <span className="ex-week-range-divider" aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() => setPrefsOpen((prev) => !prev)}
+                          style={{ background: 'none', border: 'none', color: 'var(--fg)', fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          {prefsOpen ? 'Hide Preferences' : 'Edit Preferences'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {/* Date Slider: only shown for Highlight mode */}
                 <div className="ex-date-selector">
                   {/* 1. Day Unit */}
                   <div
@@ -1695,14 +1940,7 @@ export function ExploreTabs({
               </div>
 
               <div className="ex-subtoolbar-controls">
-              {/* Center: Contextual indicator / switcher */}
-              <div
-                className={`ex-subtoolbar-center ${view === 'latest' ? 'is-feed-mode' : ''} ${view === 'trending' ? 'is-trending' : ''}`}
-              >
-                {view === 'latest' && (
-                  renderFeedModeSwitcher('ex-subtoolbar-feed-switcher')
-                )}
-              </div>
+              <div className="ex-subtoolbar-center" />
 
               <div className={`ex-subtoolbar-right ${isFiltersOpen ? 'is-mobile-filters-open' : ''}`}>
                 <button
@@ -1747,6 +1985,19 @@ export function ExploreTabs({
                       align="right"
                     />
                   </div>
+                  {view === 'latest' && feedMode !== 'highlight' && (
+                    <div className="ex-mobile-filter-field">
+                      <span>Date</span>
+                      <FilterSelect
+                        value={selectedDateFilter}
+                        options={dateFilterOptions}
+                        onChange={(next) => resetFeedBatch(setSelectedDateFilter, next)}
+                        ariaLabel="Filter by Date, Month, or Year"
+                        align="right"
+                      />
+                    </div>
+                  )}
+
                   {activeFilterCount > 0 && (
                     <button
                       type="button"
@@ -1754,6 +2005,7 @@ export function ExploreTabs({
                       onClick={() => {
                         resetFeedBatch(setSelectedCompany, 'all');
                         resetFeedBatch(setSelectedTopic, 'all');
+                        resetFeedBatch(setSelectedDateFilter, 'all');
                       }}
                     >
                       Clear filters
@@ -1771,8 +2023,20 @@ export function ExploreTabs({
       <main className="ex-body">
         {view === 'latest' && (
           <div className="ex-page-heading">
-            <h1>Latest AI News</h1>
-            <p>Recent launches, research, and developments from across AI.</p>
+            <h1>
+              {feedMode === 'all'
+                ? 'All AI News'
+                : feedMode === 'foryou'
+                  ? 'For You'
+                  : 'Latest AI News'}
+            </h1>
+            <p>
+              {feedMode === 'all'
+                ? 'Continuous chronological stream across all dates.'
+                : feedMode === 'foryou'
+                  ? 'Personalized AI news based on your followed labs and topics.'
+                  : 'Recent launches, research, and developments from across AI.'}
+            </p>
           </div>
         )}
         {view === 'trending' && (
@@ -1782,43 +2046,150 @@ export function ExploreTabs({
           </div>
         )}
 
-        {effectiveForYou && isSignedIn && (
-          <div className="ex-following-bar" aria-label="Personalize your feed">
-            <div className="ex-following-row">
-              <span className="ex-following-label">Labs:</span>
-              {FOLLOW_LABS.map((lab) => {
-                const active = followedLabs.includes(lab);
-                return (
+        {view === 'latest' && feedMode === 'foryou' && isSignedIn && (
+          prefsOpen ? (
+            <div className="ex-following-bar" aria-label="Personalize your feed">
+              <div className="ex-following-row">
+                <span className="ex-following-label">Labs:</span>
+                {FOLLOW_LABS.map((lab) => {
+                  const active = followedLabs.includes(lab);
+                  return (
+                    <button
+                      key={lab}
+                      type="button"
+                      aria-pressed={active}
+                      className={`ex-following-pill ${active ? 'is-active' : ''}`}
+                      onClick={() => toggleFollowLab(lab)}
+                    >
+                      {lab}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="ex-following-row">
+                <span className="ex-following-label">Topics:</span>
+                {FOLLOW_TOPICS.map((topic) => {
+                  const active = followedTopics.includes(topic);
+                  return (
+                    <button
+                      key={topic}
+                      type="button"
+                      aria-pressed={active}
+                      className={`ex-following-pill ${active ? 'is-active' : ''}`}
+                      onClick={() => toggleFollowTopic(topic)}
+                    >
+                      {topic}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="ex-following-row" style={{ justifyContent: 'space-between' }}>
+                <div className="ex-following-row">
+                  <span className="ex-following-label">Keywords:</span>
+                  {followedKeywords.map((kw) => (
+                    <button
+                      key={`kw-${kw}`}
+                      type="button"
+                      className="ex-following-pill is-active"
+                      onClick={() => removeFollowKeyword(kw)}
+                      title={`Remove "${kw}"`}
+                    >
+                      #{kw} ×
+                    </button>
+                  ))}
+                  <div className="ex-following-kw-form">
+                    <input
+                      type="text"
+                      value={keywordInput}
+                      onChange={(e) => setKeywordInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addFollowKeyword();
+                        }
+                      }}
+                      placeholder="Add keyword (e.g. agents, MCP)..."
+                      aria-label="Add custom keyword"
+                      className="ex-following-kw-input"
+                    />
+                    <button
+                      type="button"
+                      className="ex-following-edit-btn"
+                      onClick={addFollowKeyword}
+                      disabled={!keywordInput.trim()}
+                    >
+                      + Add
+                    </button>
+                  </div>
+                </div>
+                <div className="ex-following-actions">
+                  {activePrefGroupCount > 1 && (
+                    <button
+                      type="button"
+                      className="ex-following-edit-btn"
+                      onClick={() => setForYouMatchMode(forYouMatchMode === 'all' ? 'any' : 'all')}
+                      title="Switch between matching all selected groups (AND) or any selected group (OR)"
+                    >
+                      Match: {forYouMatchMode === 'all' ? 'Strict (AND)' : 'Broad (OR)'}
+                    </button>
+                  )}
+                  <span className="ex-following-count">
+                    {allDayStories.length} {allDayStories.length === 1 ? 'match' : 'matches'}
+                  </span>
                   <button
-                    key={lab}
                     type="button"
-                    aria-pressed={active}
-                    className={`ex-following-pill ${active ? 'is-active' : ''}`}
-                    onClick={() => toggleFollowLab(lab)}
+                    className="ex-btn-primary"
+                    style={{ padding: '6px 14px', fontSize: '0.78rem' }}
+                    onClick={() => void savePreferencesToAccount()}
                   >
-                    {lab}
+                    Save Preferences
                   </button>
-                );
-              })}
+                </div>
+              </div>
             </div>
-            <div className="ex-following-row">
-              <span className="ex-following-label">Topics:</span>
-              {FOLLOW_TOPICS.map((topic) => {
-                const active = followedTopics.includes(topic);
-                return (
-                  <button
-                    key={topic}
-                    type="button"
-                    aria-pressed={active}
-                    className={`ex-following-pill ${active ? 'is-active' : ''}`}
-                    onClick={() => toggleFollowTopic(topic)}
-                  >
-                    {topic}
-                  </button>
-                );
-              })}
+          ) : (
+            <div className="ex-following-bar ex-following-bar--compact" aria-label="Active feed preferences">
+              <div className="ex-following-compact-list">
+                <span className="ex-following-label">Following:</span>
+                {!hasFollowingPrefs ? (
+                  <span className="ex-following-empty">All AI news (no filters set)</span>
+                ) : (
+                  <>
+                    {followedLabs.map((lab) => (
+                      <span key={`lab-${lab}`} className="ex-following-pill is-active">
+                        {lab}
+                      </span>
+                    ))}
+                    {followedTopics.map((topic) => (
+                      <span key={`topic-${topic}`} className="ex-following-pill is-active">
+                        {topic}
+                      </span>
+                    ))}
+                    {followedKeywords.map((kw) => (
+                      <span key={`kw-${kw}`} className="ex-following-pill is-active">
+                        #{kw}
+                      </span>
+                    ))}
+                    {activePrefGroupCount > 1 && (
+                      <span className="ex-following-mode-tag">
+                        {forYouMatchMode === 'any' ? 'Any match' : 'All must match'}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+              <div className="ex-following-actions">
+                {prefsSavedNotice && <span className="ex-following-saved">Saved ✓</span>}
+                <button
+                  type="button"
+                  className="ex-following-edit-btn"
+                  onClick={() => setPrefsOpen(true)}
+                >
+                  Edit Preferences
+                </button>
+              </div>
             </div>
-          </div>
+          )
         )}
 
         {/* 1. LATEST VIEW: The Two-Tab Highlight vs All Feed */}
@@ -2037,64 +2408,56 @@ export function ExploreTabs({
                   </div>
                 ) : (
                   /* ========================================================
-                     ALL FEED MODE: Complete Chronological Stream
+                     ALL FEED / FOR YOU MODE: Continuous Chronological Stream
                      ======================================================== */
                   <div className="ex-allfeed-view">
-                    {(isLoadingAllFeed || (!dateAllCache[selectedDateKey] && !isToday)) ? (
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 4px 12px', fontSize: '0.8rem', color: 'var(--muted)' }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="ex-skeleton-pulse-dot" />
-                            <span>Loading complete stream ({totalFeedCount} dispatches) for {selectedMonth} {selectedDay}, {selectedYear}...</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
-                            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                          >
-                            <Sparkles size={12} />
-                            <span>Switch to Highlights ({Math.min(5, highlightStories.length || 5)})</span>
+                    {feedMode === 'foryou' && !isSignedIn ? (
+                      <div className="ex-empty" style={{ margin: '40px auto' }}>
+                        <BookmarkCheck size={36} style={{ opacity: 0.6, color: 'var(--accent)', marginBottom: 14 }} />
+                        <h3>Personalize your For You feed</h3>
+                        <p>
+                          Sign in to follow your favorite AI labs and topics, and save your preferences across devices.
+                        </p>
+                        <div className="ex-empty-actions">
+                          <button type="button" className="ex-btn-primary" onClick={openAuth}>
+                            Sign in to Personalize
                           </button>
-                        </div>
-
-                        <div className="ex-timeline-panels-list" aria-busy="true">
-                          {[0, 1, 2, 3].map((i) => (
-                            <div key={i} className="ex-timeline-panel-item ex-skeleton-item">
-                              <div className="ex-timeline-rail">
-                                <div className="ex-timeline-date-badge ex-skeleton-badge">
-                                  <span className="ex-timeline-date-day">{selectedDay}</span>
-                                  <span className="ex-timeline-date-month">{selectedMonth}</span>
-                                </div>
-                                {i < 3 && <span className="ex-timeline-rail-line" />}
-                              </div>
-                              <div className="ex-panel-card ex-skeleton-card">
-                                <div className="ex-skeleton-line ex-skeleton-meta" />
-                                <div className="ex-skeleton-line ex-skeleton-title" />
-                                <div className="ex-skeleton-line ex-skeleton-desc" />
-                                <div className="ex-skeleton-line ex-skeleton-desc-short" />
-                              </div>
-                            </div>
-                          ))}
                         </div>
                       </div>
                     ) : allDayStories.length === 0 ? (
                       <div className="ex-empty" style={{ margin: '40px auto' }}>
                         <Sparkles size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
                         <h3>
-                          {hasActiveFilters
-                            ? 'No dispatches match your filters'
-                            : isToday
-                              ? 'No dispatches yet today'
-                              : `No dispatches for ${selectedMonth} ${selectedDay}, ${selectedYear}`}
+                          {feedMode === 'foryou'
+                            ? 'No stories match your preferences yet'
+                            : hasActiveFilters
+                              ? 'No dispatches match your filters'
+                              : 'No dispatches available'}
                         </h3>
                         <p>
-                          {hasActiveFilters
-                            ? 'Try another date or clear the company, topic, or search filters.'
-                            : isToday
-                              ? 'New stories will appear here as they are published.'
-                              : 'Try another date or return to today’s feed.'}
+                          {feedMode === 'foryou'
+                            ? 'Try following more labs or topics above, or clear active filters.'
+                            : 'Try clearing the company, topic, or search filters.'}
                         </p>
                         <div className="ex-empty-actions">
+                          {feedMode === 'foryou' && hasFollowingPrefs && activePrefGroupCount > 1 && forYouMatchMode === 'all' && (
+                            <button
+                              type="button"
+                              className="ex-btn-primary"
+                              onClick={() => setForYouMatchMode('any')}
+                            >
+                              Broaden to Any Match (OR)
+                            </button>
+                          )}
+                          {feedMode === 'foryou' && hasFollowingPrefs && (
+                            <button
+                              type="button"
+                              className="ex-following-edit-btn"
+                              onClick={clearForYouPreferences}
+                            >
+                              Clear Preferences
+                            </button>
+                          )}
                           {hasActiveFilters && (
                             <button
                               type="button"
@@ -2102,15 +2465,11 @@ export function ExploreTabs({
                               onClick={() => {
                                 resetFeedBatch(setSelectedCompany, 'all');
                                 resetFeedBatch(setSelectedTopic, 'all');
+                                resetFeedBatch(setSelectedDateFilter, 'all');
                                 resetFeedBatch(setSearchQuery, '');
                               }}
                             >
                               Clear filters
-                            </button>
-                          )}
-                          {!isToday && (
-                            <button type="button" className="ex-btn-primary" onClick={handleGoToToday}>
-                              Return to today
                             </button>
                           )}
                         </div>
@@ -2123,10 +2482,10 @@ export function ExploreTabs({
 
                           return (
                             <>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 4px 12px', fontSize: '0.8rem', color: 'var(--muted)', flexWrap: 'wrap', gap: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 4px 12px', fontSize: '0.8rem', color: 'var(--muted)', flexWrap: 'wrap', gap: 8 }}>
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                                   <span>
-                                    Showing {Math.min(visibleAllFeedCount, allDayStories.length)} of {allDayStories.length} dispatches for {selectedMonth} {selectedDay}, {selectedYear}
+                                    Showing {Math.min(visibleAllFeedCount, allDayStories.length)} of {allDayStories.length} dispatches{streamHasMore ? '+' : ''} across all dates
                                   </span>
                                 </span>
                                 <button
@@ -2135,7 +2494,7 @@ export function ExploreTabs({
                                   style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                 >
                                   <Sparkles size={12} />
-                                  <span>Switch to Highlights ({Math.min(5, highlightStories.length)})</span>
+                                  <span>Switch to Highlights</span>
                                 </button>
                               </div>
 
@@ -2153,6 +2512,7 @@ export function ExploreTabs({
                                         <div className="ex-timeline-date-badge">
                                           <span className="ex-timeline-date-day">{story.day}</span>
                                           <span className="ex-timeline-date-month">{story.month}</span>
+                                          <span className="ex-timeline-date-year">{story.year}</span>
                                         </div>
                                         {!isLast && <span className="ex-timeline-rail-line" />}
                                       </div>

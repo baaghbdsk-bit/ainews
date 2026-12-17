@@ -7,22 +7,34 @@ import { AccountButton } from "@/components/auth/account-button";
 
 function GlobalNavLinks() {
   const pathname = usePathname() || "";
-  const isLatestActive = pathname === "/latest" || pathname === "/explore";
+  const isHighlightActive = pathname === "/latest" || pathname === "/explore";
   const isTrendingActive = pathname === "/trending";
   const isSavedActive = pathname === "/saved";
-  const isBenchmarksActive = pathname === "/benchmarks";
-  const isAboutActive = pathname === "/about";
-  const isConnectActive = pathname === "/connect" || pathname === "/feedback";
+  const isBenchmarksActive = pathname === "/benchmarks" || pathname.startsWith("/benchmarks/");
 
   return (
     <nav className="global-nav" aria-label="Primary navigation">
       <Link
-        className={`global-nav-link ${isLatestActive ? "active" : ""}`}
-        aria-current={isLatestActive ? "page" : undefined}
+        className={`global-nav-link ${isHighlightActive ? "active" : ""}`}
+        aria-current={isHighlightActive ? "page" : undefined}
         href="/latest"
         prefetch={false}
       >
-        Latest
+        Highlight
+      </Link>
+      <Link
+        className="global-nav-link"
+        href="/latest?mode=all"
+        prefetch={false}
+      >
+        All Feed
+      </Link>
+      <Link
+        className="global-nav-link"
+        href="/latest?mode=foryou"
+        prefetch={false}
+      >
+        For You
       </Link>
       <Link
         className={`global-nav-link ${isTrendingActive ? "active" : ""}`}
@@ -47,22 +59,6 @@ function GlobalNavLinks() {
         prefetch={false}
       >
         Benchmarks
-      </Link>
-      <Link
-        className={`global-nav-link ${isAboutActive ? "active" : ""}`}
-        aria-current={isAboutActive ? "page" : undefined}
-        href="/about"
-        prefetch={false}
-      >
-        About
-      </Link>
-      <Link
-        className={`global-nav-link ${isConnectActive ? "active" : ""}`}
-        aria-current={isConnectActive ? "page" : undefined}
-        href="/connect"
-        prefetch={false}
-      >
-        Feedback &amp; Connect
       </Link>
     </nav>
   );

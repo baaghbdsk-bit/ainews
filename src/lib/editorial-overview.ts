@@ -214,53 +214,23 @@ export function generateFiveToEightLineOverviewEditorial(story: StoryDisplay): s
     ].join(' ');
   }
 
-  // General High-Signal Synthesizer (Dynamic 5-8 Line Narrative)
-  const sentences: string[] = [];
+  // Concise fallback when full article summary is unavailable (avoid generic filler)
+  const topicContext: Record<string, string> = {
+    Models: 'Covers a new model release, architecture update, or benchmark result.',
+    'Dev Tools & Infra': 'Covers developer tooling, SDKs, or AI compute infrastructure.',
+    Research: 'Covers new research findings, methods, or empirical evaluations.',
+    Policy: 'Covers AI regulation, governance, safety standards, or legal policy.',
+    Business: 'Covers funding, partnerships, enterprise adoption, or market moves.',
+    Robotics: 'Covers embodied AI, robotics hardware, or autonomous systems.',
+    Products: 'Covers a new AI product launch, feature update, or user-facing release.',
+  };
 
-  // Sentence 1: Concrete Event & Operational Announcement
-  sentences.push(
-    `${cleanTitle} represents a significant operational development for ${entity}, expanding capabilities and architectural milestones across the ${topic} ecosystem.`
-  );
+  const scopeNote =
+    entity !== 'Industry Leaders'
+      ? `${entity} — ${topicContext[topic] || topicContext.Products}`
+      : topicContext[topic] || topicContext.Products;
 
-  // Sentence 2: Technical Execution & Architectural Mechanics
-  if (topic === 'Models') {
-    sentences.push(
-      `Under the hood, the release emphasizes multi-turn reasoning efficiency, advanced token optimization, and rigorous evaluation against state-of-the-art industry baselines.`
-    );
-  } else if (topic === 'Dev Tools & Infra') {
-    sentences.push(
-      `The technical implementation directly targets throughput bottlenecks, cluster scalability, and streamlined developer workflows across production environments.`
-    );
-  } else if (topic === 'Research') {
-    sentences.push(
-      `The methodology contributes formal empirical validation for post-training alignment, state-space scaling properties, and reproducible verification benchmarks.`
-    );
-  } else if (topic === 'Policy') {
-    sentences.push(
-      `The regulatory framework introduces structured compliance oversight, institutional risk mitigation, and verified safety benchmarks for deployed artificial intelligence.`
-    );
-  } else {
-    sentences.push(
-      `This milestone reflects rapid operationalization of frontier AI capabilities, delivering tangible productivity gains and user experience enhancements across commercial stacks.`
-    );
-  }
-
-  // Sentence 3: Market & Strategic Impact
-  sentences.push(
-    `Strategically, this development consolidates ${entity}'s competitive positioning while setting a new operational benchmark for competing labs and enterprise software adopters.`
-  );
-
-  // Sentence 4: Key Operational Implications
-  sentences.push(
-    `Industry analysts note that continuous capability leaps in ${topic} are accelerating deployment timelines and reshaping institutional expectations for autonomous AI software.`
-  );
-
-  // Sentence 5: Forward Outlook
-  sentences.push(
-    `Practitioners and technical leads tracking the AI radar should monitor upcoming deployment milestones, empirical benchmark evaluations, and subsequent ecosystem integrations as broader rollout commences.`
-  );
-
-  return sentences.join(' ');
+  return `${cleanTitle}. ${scopeNote} Open the original article below for full details and primary sources.`;
 }
 
 export interface MacroDayPoint {

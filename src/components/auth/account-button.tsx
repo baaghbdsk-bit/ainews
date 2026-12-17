@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { LogIn, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
+import { Info, LogIn, LogOut, Mail, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { useAuth } from '@/lib/auth/store';
 import { isAdmin } from '@/lib/auth/editor';
 
@@ -40,15 +40,55 @@ export function AccountButton({ iconOnly = false }: { iconOnly?: boolean }) {
 
   if (!user) {
     return (
-      <button
-        type="button"
-        className={`account-btn ${iconOnly ? 'account-btn-icononly' : ''}`}
-        onClick={openAuth}
-        data-tour-target="account"
-      >
-        <LogIn size={14} />
-        {!iconOnly && <span>Sign in</span>}
-      </button>
+      <div className="account-wrap" ref={wrapRef}>
+        <button
+          type="button"
+          className={`account-btn ${iconOnly ? 'account-btn-icononly' : ''}`}
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="Account, About & Connect"
+          data-tour-target="account"
+        >
+          <LogIn size={14} />
+          {!iconOnly && <span>Sign in</span>}
+        </button>
+
+        {menuOpen && (
+          <div className="account-menu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              className="account-menu-item"
+              onClick={() => {
+                setMenuOpen(false);
+                openAuth();
+              }}
+            >
+              <LogIn size={14} />
+              <span>Sign in / Create account</span>
+            </button>
+            <Link
+              href="/about"
+              role="menuitem"
+              className="account-menu-item"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Info size={14} />
+              <span>About NeuBench</span>
+            </Link>
+            <Link
+              href="/connect"
+              role="menuitem"
+              className="account-menu-item"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Mail size={14} />
+              <span>Feedback &amp; Connect</span>
+            </Link>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -96,6 +136,26 @@ export function AccountButton({ iconOnly = false }: { iconOnly?: boolean }) {
               )}
             </div>
           </div>
+
+          <Link
+            href="/about"
+            role="menuitem"
+            className="account-menu-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <Info size={14} />
+            <span>About NeuBench</span>
+          </Link>
+
+          <Link
+            href="/connect"
+            role="menuitem"
+            className="account-menu-item"
+            onClick={() => setMenuOpen(false)}
+          >
+            <Mail size={14} />
+            <span>Feedback &amp; Connect</span>
+          </Link>
 
           {userIsAdmin && (
             <Link

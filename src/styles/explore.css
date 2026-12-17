@@ -39,7 +39,8 @@
 .ex-top {
   display: flex;
   align-items: center;
-  padding: 8px 18px;
+  height: 62px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--line);
   gap: 12px;
   flex-wrap: nowrap;
@@ -70,6 +71,7 @@
 .ex-tabs-track-wrap {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   min-width: 0;
   flex: 1 1 auto;
   overflow-x: auto;
@@ -99,7 +101,7 @@
 
 .ex-tabs {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   flex-wrap: nowrap;
   align-items: center;
 }
@@ -111,17 +113,16 @@
   gap: 5px;
   background: none;
   border: 1px solid transparent;
-  font-size: 11.5px;
-  letter-spacing: 0.05em;
+  font-size: 12px;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--fg-muted, var(--muted));
   cursor: pointer;
-  padding: 6px 11px;
-  height: 33px;
+  padding: 6px 14px;
   box-sizing: border-box;
   border-radius: 6px;
   font-family: inherit;
-  font-weight: 650;
+  font-weight: 600;
   line-height: normal;
   text-decoration: none;
   transition: all 0.15s ease;
@@ -138,7 +139,7 @@
 .ex-tab.active {
   color: var(--fg);
   background: var(--accent-soft);
-  border-color: var(--accent);
+  border: 1px solid var(--accent);
   font-weight: 700;
   border-radius: 6px;
 }
@@ -1692,11 +1693,20 @@
     background: var(--hover-bg);
     border-color: var(--accent);
   }
+  .ex-top.archive-topbar .ex-desktop-top-actions {
+    display: none !important;
+  }
+
   .ex-mobile-header-search-bar {
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 8px;
+    flex: 1 0 100%;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
     padding: 7px 12px;
     border-radius: 10px;
     background: var(--surface-elevated);
@@ -1704,13 +1714,20 @@
     margin-top: 4px;
     animation: filter-popover-appear 150ms cubic-bezier(0.16, 1, 0.3, 1);
   }
+  .ex-mobile-header-search-bar .ex-search-icon,
+  .ex-mobile-header-search-bar .ex-search-action-btn {
+    flex-shrink: 0;
+  }
   .ex-mobile-search-input {
-    flex: 1;
+    flex: 1 1 0%;
+    width: 0;
+    min-width: 0;
+    max-width: 100%;
     background: transparent;
     border: none;
     outline: none;
     color: var(--fg);
-    font-size: 13.5px;
+    font-size: 16px;
     font-family: inherit;
   }
 
@@ -1730,6 +1747,10 @@
   .ex-mobile-search-toggle {
     display: none !important;
   }
+  .ex-top.archive-topbar .ex-desktop-top-actions {
+    display: none !important;
+  }
+
   .ex-mobile-header-search-bar {
     display: none !important;
   }
@@ -1883,61 +1904,7 @@
   margin: 0 !important;
 }
 
-/* 1. Latest: Subtle Cyan Pulse */
-.ex-tab-latest:hover {
-  color: #7b848b !important;
-  background: rgba(56, 189, 248, 0.08) !important;
-}
-.ex-tab-latest.active {
-  color: #7b848b !important;
-  background: rgba(56, 189, 248, 0.12) !important;
-  border-color: rgba(56, 189, 248, 0.35) !important;
-}
-
-/* 2. Trending: Subtle Amber / Orange */
-.ex-tab-trending:hover {
-  color: #ff6a1a !important;
-  background: rgba(255, 106, 26, 0.08) !important;
-}
-.ex-tab-trending.active {
-  color: #ff6a1a !important;
-  background: rgba(255, 106, 26, 0.12) !important;
-  border-color: rgba(255, 106, 26, 0.35) !important;
-}
-
-
-/* 4. Saved: Subtle Emerald Green (Per User Request) */
-.ex-tab-saved:hover {
-  color: #3fb27f !important;
-  background: rgba(16, 185, 129, 0.08) !important;
-}
-.ex-tab-saved.active {
-  color: #3fb27f !important;
-  background: rgba(16, 185, 129, 0.12) !important;
-  border-color: rgba(16, 185, 129, 0.35) !important;
-}
-
-/* 5. Benchmarks: Subtle Coral / Rose */
-.ex-tab-benchmarks:hover {
-  color: #aab2b8 !important;
-  background: rgba(244, 63, 94, 0.08) !important;
-}
-.ex-tab-benchmarks.active {
-  color: #aab2b8 !important;
-  background: rgba(244, 63, 94, 0.12) !important;
-  border-color: rgba(244, 63, 94, 0.35) !important;
-}
-
-/* 6. About: Subtle Indigo */
-.ex-tab-about:hover {
-  color: #c9d0d5 !important;
-  background: rgba(170, 178, 184, 0.08) !important;
-}
-.ex-tab-about.active {
-  color: #c9d0d5 !important;
-  background: rgba(170, 178, 184, 0.12) !important;
-  border-color: rgba(170, 178, 184, 0.35) !important;
-}
+/* Unified top-bar tab hover & active states live in .ex-tab above */
 
 /* 7. Feedback & Connect: Subtle Teal */
 .ex-tab-connect:hover, .ex-tab-feedback:hover {
@@ -3297,6 +3264,97 @@
   color: var(--fg);
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.ex-following-bar--compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+}
+
+.ex-following-compact-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ex-following-empty {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.ex-following-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ex-following-count {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ex-following-saved {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #34d399;
+}
+
+.ex-following-edit-btn {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ex-following-edit-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ex-following-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ex-following-kw-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ex-following-kw-input {
+  width: 195px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.76rem;
+  outline: none;
+}
+
+.ex-following-kw-input:focus {
+  border-color: var(--accent);
+}
+
+.ex-following-mode-tag {
+  font-size: 0.72rem;
+  color: var(--muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
 }
 
 .ex-panel-footer {
@@ -5038,5 +5096,210 @@
     padding: 0 10px;
     gap: 6px;
     margin-right: 8px;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   MOBILE & TABLET REDESIGN (Dedicated thumb-first + 2-col tablet layout)
+   ───────────────────────────────────────────────────────────────────────── */
+.ex-mobile-feed-switcher {
+  display: none;
+}
+
+@media (max-width: 1080px) {
+  .ex-shell {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    overflow-x: clip;
+  }
+
+  .ex-top.archive-topbar {
+    height: auto !important;
+    min-height: 54px !important;
+    flex-wrap: wrap !important;
+    justify-content: space-between !important;
+    padding: 6px 12px 8px !important;
+    row-gap: 6px !important;
+  }
+
+  .ex-top.archive-topbar .ex-desktop-top-actions {
+    display: none !important;
+  }
+
+  .ex-mobile-header-search-bar {
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .ex-mobile-feed-switcher {
+    display: flex;
+    flex: 1 0 100% !important;
+    width: 100% !important;
+    padding: 2px 0 2px;
+    justify-content: center;
+  }
+
+  .ex-mobile-feed-pills {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    padding: 3px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    gap: 4px;
+  }
+
+  .ex-mobile-feed-pill {
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+  }
+
+  .ex-mobile-feed-pill.is-active {
+    background: var(--accent-soft);
+    color: var(--fg);
+    border-color: var(--accent);
+  }
+}
+
+/* Tablet (768px - 1080px): 2-column continuous feed cards */
+@media (min-width: 768px) and (max-width: 1080px) {
+  .ex-allfeed-view .ex-timeline-panels-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .ex-allfeed-view .ex-timeline-panel-item {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+  }
+
+  .ex-allfeed-view .ex-timeline-panel-item .ex-timeline-rail {
+    flex-direction: row;
+    width: auto;
+    margin-bottom: 6px;
+  }
+
+  .ex-allfeed-view .ex-timeline-panel-item .ex-timeline-rail-line {
+    display: none;
+  }
+
+  .ex-allfeed-view .ex-timeline-panel-item .ex-panel-card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+}
+
+/* Saved page alignment & select vertical centering */
+.ex-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.saved-stories-filters .ex-filter-dropdown {
+  height: 42px;
+  padding: 0 32px 0 12px;
+  line-height: 42px;
+}
+
+/* Phone (<= 760px): swipeable preference rows, full-width keyword input, clean tap targets */
+@media (max-width: 760px) {
+  .ex-following-bar {
+    margin: 0 12px 12px;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .ex-following-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .ex-following-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ex-following-row .ex-following-pill {
+    flex-shrink: 0;
+    min-height: 32px;
+    padding: 5px 12px;
+  }
+
+  .ex-following-row[style*="justify-content: space-between"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    overflow-x: visible;
+  }
+
+  .ex-following-kw-form {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .ex-following-kw-input {
+    width: auto;
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    font-size: 16px;
+  }
+
+  .ex-following-actions {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ex-following-bar--compact {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .ex-following-compact-list {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex: 1;
+  }
+
+  .ex-following-compact-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ex-following-compact-list .ex-following-pill,
+  .ex-following-compact-list .ex-following-mode-tag {
+    flex-shrink: 0;
+  }
+
+  .ex-following-bar--compact .ex-following-actions {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .ex-following-edit-btn {
+    min-height: 34px;
+    padding: 6px 10px;
   }
 }

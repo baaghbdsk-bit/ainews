@@ -1,27 +1,42 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { BarChart2, Bookmark, Ellipsis, Newspaper, TrendingUp } from 'lucide-react';
 
 const primaryLinks = [
-  { href: '/latest', label: 'Latest', icon: Newspaper },
-  { href: '/trending', label: 'Trending', icon: TrendingUp },
-  { href: '/benchmarks', label: 'Benchmarks', icon: BarChart2 },
-  { href: '/saved', label: 'Saved', icon: Bookmark },
+  { href: '/latest', label: 'Highlight', icon: Newspaper, matchMode: 'highlight' as const },
+  { href: '/trending', label: 'Trending', icon: TrendingUp, matchMode: null },
+  { href: '/benchmarks', label: 'Benchmarks', icon: BarChart2, matchMode: null },
+  { href: '/saved', label: 'Saved', icon: Bookmark, matchMode: null },
 ] as const;
 
 const moreLinks = [
+  { href: '/latest?mode=all', label: 'All Feed' },
+  { href: '/latest?mode=foryou', label: 'For You' },
   { href: '/about', label: 'About' },
   { href: '/connect', label: 'Connect' },
 ] as const;
 
-export function MobilePrimaryNavigation() {
+function MobilePrimaryNavigationInner() {
   const pathname = usePathname() || '/';
+  const searchParams = useSearchParams();
+  const mode = searchParams?.get('mode');
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const isPathActive = (href: string) => pathname === href;
-  const isMoreActive = moreLinks.some(({ href }) => isPathActive(href));
+
+  const isLinkActive = (href: string, matchMode: 'highlight' | null) => {
+    if (matchMode === 'highlight') return pathname === '/latest';
+    return pathname === href;
+  };
+
+  const isMoreLinkActive = (href: string) => {
+    if (href === '/latest?mode=all') return pathname === '/latest' && mode === 'all';
+    if (href === '/latest?mode=foryou') return pathname === '/latest' && mode === 'foryou';
+    return pathname === href;
+  };
+
+  const isMoreActive = moreLinks.some(({ href }) => isMoreLinkActive(href));
   const isAuthRoute =
     pathname === '/login' ||
     pathname === '/signup' ||
@@ -40,7 +55,7 @@ export function MobilePrimaryNavigation() {
               key={href}
               href={href}
               prefetch={false}
-              aria-current={isPathActive(href) ? 'page' : undefined}
+              aria-current={isMoreLinkActive(href) ? 'page' : undefined}
               onClick={() => setIsMoreOpen(false)}
             >
               {label}
@@ -49,8 +64,8 @@ export function MobilePrimaryNavigation() {
         </div>
       )}
       <div className="mobile-primary-nav-items">
-        {primaryLinks.map(({ href, label, icon: Icon }) => {
-          const isActive = pathname === href;
+        {primaryLinks.map(({ href, label, icon: Icon, matchMode }) => {
+          const isActive = isLinkActive(href, matchMode);
           return (
             <Link
               key={href}
@@ -77,5 +92,13 @@ export function MobilePrimaryNavigation() {
         </button>
       </div>
     </nav>
+  );
+}
+
+export function MobilePrimaryNavigation() {
+  return (
+    <Suspense fallback={null}>
+      <MobilePrimaryNavigationInner />
+    </Suspense>
   );
 }

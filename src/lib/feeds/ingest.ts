@@ -792,7 +792,7 @@ async function summarizeStories(
   });
   const llmTopLimit = (() => {
     const raw = Number(process.env.INGEST_LLM_TOP_LIMIT);
-    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 25;
+    return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 50;
   })();
   let llmCallsUsed = 0;
   let cursor = 0;
@@ -830,6 +830,9 @@ async function summarizeStories(
         const { error: updateErr } = await supabase
           .from('stories')
           .update({
+            ...(outcome.cleanTitle && outcome.cleanTitle !== row.title
+              ? { title: outcome.cleanTitle }
+              : {}),
             deck: outcome.deck,
             key_points: outcome.keyPoints,
             why_it_matters: outcome.whyItMatters,

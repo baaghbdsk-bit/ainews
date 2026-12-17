@@ -1,4 +1,5 @@
 import { llmEnabled, llmJson } from './llm';
+import { cleanTitleEditorial } from '../editorial-overview';
 
 /**
  * Zero-cost extractive summarizer.
@@ -273,6 +274,8 @@ export interface SummaryInput {
 }
 
 export interface StorySummary {
+  /** Cleaned publication-grade headline when LLM-generated, else null. */
+  cleanTitle?: string | null;
   /** Always populated (LLM when available, else extractive). */
   deck: string;
   /** Short bullet takeaways (empty for the extractive fallback). */
@@ -322,7 +325,8 @@ function buildUserPrompt(input: SummaryInput): string {
     bodyText,
     '',
     'Return a single JSON object with exactly these keys:',
-    '- "deck": 3-4 plain-text sentences (<= 650 characters) giving a clear, self-contained overview: what happened or launched, who/when (if stated), key technical or business details, and its practical impact.',
+    '- "headline": a clean, factual, publication-grade headline (<= 110 characters). Remove publisher suffixes (e.g. "- TechCrunch", "| MarkTechPost"), clickbait prefixes ("Exclusive:", "Breaking:"), and year tags.',
+    '- "deck": 2-4 plain-text sentences (<= 650 characters) giving a clear, self-contained overview: what happened or launched, who/when (if stated), key technical or business details, and its practical impact. Even if the article text is thin, summarize clearly without repeating the headline verbatim.',
     '- "keyPoints": an array of 3-4 short plain-text bullet strings (<= 140 characters each).',
     '- "whyItMatters": 1-2 plain-text sentences on why this matters for the AI industry.',
     '- "brief": a 600-900 word professional article as continuous prose (6-10 paragraphs, blank-line separated). Strong lede, context, key details, implications. No markdown, no headings, no title line. Do not mention the news publisher or aggregator.',
@@ -337,6 +341,10 @@ function coerceSummaryJson(
 ): Omit<StorySummary, 'model' | 'rateLimited' | 'providerFailed'> | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
+
+  const rawHeadline = typeof obj.headline === 'string' ? cleanTitleEditorial(normalize(obj.headline)) : '';
+  const cleanTitle =
+    rawHeadline.length >= 15 ? trimToLength(rawHeadline, 120) : null;
 
   const deck = typeof obj.deck === 'string' ? normalize(obj.deck) : '';
   if (deck.length < MIN_LLM_DECK_CHARS) return null;
@@ -358,7 +366,7 @@ function coerceSummaryJson(
       ? trimToLength(normalize(obj.brief), MAX_BRIEF_CHARS)
       : null;
 
-  return { deck: trimToLength(deck, MAX_LLM_DECK_CHARS), keyPoints, whyItMatters, brief };
+  return { cleanTitle, deck: trimToLength(deck, MAX_LLM_DECK_CHARS), keyPoints, whyItMatters, brief };
 }
 
 /**
@@ -425,6 +433,7 @@ export function extractiveSummary(input: SummaryInput): StorySummary {
         : null;
 
   return {
+    cleanTitle: null,
     deck: fallbackDeck,
     keyPoints,
     whyItMatters,

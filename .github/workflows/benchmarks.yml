@@ -5,7 +5,7 @@ name: Refresh benchmark catalogue
 #
 # Why a PR and not a direct commit: the catalogue is generated data, so a
 # human should see what changed (new models, moved scores) before it ships.
-# The reviewer merges it, which triggers a normal Vercel deploy.
+# The reviewer merges it, which triggers a normal Cloudflare deploy.
 #
 # The catalogue file records its own snapshot date, and
 # tests/benchmarks.mjs fails when the catalogue is older than 30 days, so a
