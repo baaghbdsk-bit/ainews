@@ -289,7 +289,7 @@ export function isAiRelevantStory(input: {
 }
 
 function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
-  const title = stripHtml(textOf(item.title));
+  let title = stripHtml(textOf(item.title));
   const link = toHttpsUrl(textOf(item.link) || atomLink(item));
   const dateRaw =
     textOf(item.pubDate) || textOf(item.published) || textOf(item.updated) || textOf(item['dc:date']);
@@ -313,17 +313,21 @@ function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
   // slow "re-fetch all the feeds" path.
   const slug = `${slugify(title).slice(0, 70)}-${publishedDate}-${shortHash(link)}`;
 
+  // Strip trailing publisher tags (e.g. "- MarkTechPost", "- Semafor") and
+  // clickbait prefixes ("Exclusive / ") so titles read cleanly everywhere.
+  title = title
+    .replace(/^(?:exclusive\s*\/\s*|exclusive:\s*|breaking\s*:\s*|watch\s*:\s*)/i, '')
+    .replace(/\s*\[\d{4}\]$/g, '')
+    .trim();
+  const trailingPublisher = title.match(/^(.{20,}?)\s+[-–—|]\s+([A-Z0-9][A-Za-z0-9.&'’\s/]{1,42})$/);
+  if (trailingPublisher && trailingPublisher[2].split(/\s+/).length <= 5) {
+    title = trailingPublisher[1].trim();
+  }
+
   // Feeds sometimes publish title-only entries with no description/content.
-  // Storing the bare title as the summary renders a useless timeline row, so
-  // fall back to a factual one-liner (title + source + date) — the same shape
-  // the DB backfill uses for historical thin summaries.
+  // Keep summary empty rather than baking in "announced via <Feed>" source noise.
   const thinSummary = !summary || summary.length < 20 || summary.toLowerCase() === title.toLowerCase();
-  const when = new Date(eventDate).toLocaleDateString('en-US', {
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  });
-  const resolvedSummary = thinSummary ? `${title} — announced via ${feed.name} on ${when}.` : summary;
+  const resolvedSummary = thinSummary ? '' : summary;
   if (!isAiRelevantStory({ title, summary: resolvedSummary, source: feed.name })) {
     return null;
   }

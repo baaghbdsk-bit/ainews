@@ -8,18 +8,31 @@
 import type { StoryDisplay } from './timeline-shared';
 
 const PUBLISHER_SUFFIX_REGEX =
-  /\s*[-–—|:]\s*(?:The Tech Buzz|shattered\.io|Oncodaily|ad-hoc-news\.de|Unite\.AI|Inven Global|BigGo Finance|https?:\/\/tech-insider\.org\/?|tech-insider\.org|Security Affairs|Kingy AI|Tech in Asia|news\.lavx\.hu|Bloomberg\.com|Bloomberg|Yahoo|MyNewsLA\.com|Reuters|TechCrunch|The Verge|VentureBeat|Forbes|CNBC|ZDNET|Ars Technica|Wired|Google News|AP|36氪|GBHackers|Basic Tutorials|Stocktwits|Rappler|Gasgoo|Fello AI).*/i;
+  /\s*[-–—|:]\s*(?:The Tech Buzz|shattered\.io|Oncodaily|ad-hoc-news\.de|Unite\.AI|Inven Global|BigGo Finance|https?:\/\/tech-insider\.org\/?|tech-insider\.org|Security Affairs|Kingy AI|Tech in Asia|news\.lavx\.hu|Bloomberg\.com|Bloomberg|Yahoo|MyNewsLA\.com|Reuters|TechCrunch|The Verge|VentureBeat|Forbes|CNBC|ZDNET|Ars Technica|Wired|Google News|AP|36氪|GBHackers|Basic Tutorials|Stocktwits|Rappler|Gasgoo|Fello AI|MarkTechPost|Semafor|AiThority|Inshorts|24\/7 Wall St\.?).*/i;
+
+const LEADING_CLICKBAIT_PREFIX =
+  /^(?:exclusive\s*\/\s*|exclusive:\s*|breaking\s*:\s*|watch\s*:\s*|opinion\s*:\s*|update\s*:\s*)/i;
 
 /**
- * Cleans the headline title, preserving numeric and currency characters like $11B.
+ * Cleans the headline title: removes publisher suffixes (e.g. "- MarkTechPost",
+ * "- Semafor"), clickbait prefixes ("Exclusive / "), and year tags while
+ * preserving numeric and currency characters like $11B.
  */
 export function cleanTitleEditorial(title: string): string {
   if (!title) return '';
-  return title
+  let cleaned = title
     .replace(PUBLISHER_SUFFIX_REGEX, '')
-    .replace(/\s*\[2026\]/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+    .replace(LEADING_CLICKBAIT_PREFIX, '')
+    .replace(/\s*\[202\d\]/gi, '');
+
+  // Generically strip any remaining trailing " - Publisher Name" or " | Publisher Name"
+  // (e.g. "- MarkTechPost", "- TechRadar", "| Wired") when the main headline is intact.
+  const trailingMatch = cleaned.match(/^(.{20,}?)\s+[-–—|]\s+([A-Z0-9][A-Za-z0-9.&'’\s/]{1,42})$/);
+  if (trailingMatch && trailingMatch[2].split(/\s+/).length <= 5) {
+    cleaned = trailingMatch[1];
+  }
+
+  return cleaned.replace(/\s{2,}/g, ' ').trim();
 }
 
 /**

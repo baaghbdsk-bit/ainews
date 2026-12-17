@@ -227,8 +227,11 @@ export function cleanTitleOnly(rawTitle: string): string {
   title = title.replace(/\s+([a-zA-Z0-9-]+\.(?:com|org|net|hu|ai|io|co|in|tech|app|news|info|me|biz|cc|de|fr|uk))\b/gi, '');
   title = title.replace(/\s+(Unite\.Ai|Fello AI|Tech-Insider\.org|Gasgoo|Oncodaily|BigGo Finance)$/gi, '');
 
-  // Strip leading and trailing dashes, colons, or dots
-  title = title.replace(/^[\s\-–—:.]+|[\s\-–—:.]+$/g, '').trim();
+  // Strip leading clickbait prefixes and leading/trailing dashes, colons, or dots
+  title = title
+    .replace(/^(?:exclusive\s*\/\s*|exclusive:\s*|breaking\s*:\s*|watch\s*:\s*|opinion\s*:\s*|update\s*:\s*)/i, '')
+    .replace(/^[\s\-–—:.]+|[\s\-–—:.]+$/g, '')
+    .trim();
 
   // Clean double spaces
   title = title.replace(/\s{2,}/g, ' ');
@@ -244,7 +247,9 @@ export const cleanStoryTitle = cleanTitleOnly;
 export function cleanSummaryText(text?: string | null): string {
   if (!text) return '';
   let summary = text
-    .replace(/(?:Reported|Covered)\s+by\s+(?:Google\s+News|Reuters|TechCrunch|Bloomberg|AP|arXiv|Gasgoo|Rappler|Fello AI)[^.\n]*?(?:on\s+[A-Za-z]+\s+\d+,\s+\d+)?\.?/gi, '')
+    .replace(/(?:Reported|Covered)\s+by\s+[^.\n]*?(?:on\s+[A-Za-z]+\s+\d+,\s+\d+)?\.?/gi, '')
+    .replace(/\s*[—–-]\s*announced\s+via\s+[^.\n]*\.?/gi, '')
+    .replace(/\b(?:according to|reported by|via)\s+(?:MarkTechPost|Semafor|TechCrunch|Reuters|Bloomberg|The Verge|VentureBeat|Wired|Ars Technica|CNBC|Forbes|Google News|AiThority|Inshorts|24\/7 Wall St\.?)\b,?\s*/gi, '')
     .replace(/Google\s+News\s*—\s*AI\s+tag-filtered\s*\([^)]*\)/gi, '')
     .replace(/AI\s+tag-filtered\s*\([^)]*\)/gi, '')
     .replace(/https?:\/\/\S+/gi, '')

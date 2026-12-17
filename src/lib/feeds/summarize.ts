@@ -302,6 +302,7 @@ const LLM_SYSTEM_PROMPT = [
   'Structure: a strong lede, then context, key details, and implications.',
   'Use ONLY facts present in the supplied text.',
   'Never invent names, numbers, dates, quotes, or claims.',
+  'Do NOT mention the news outlet, blog, or aggregator name (e.g. TechCrunch, MarkTechPost, Semafor, Google News) — write directly about the AI company, product, or research.',
   'If the text is thin, write less rather than guessing.',
   'Never use markdown, headings, or a title line. Respond with a single JSON object and nothing else.',
 ].join(' ');
@@ -324,7 +325,7 @@ function buildUserPrompt(input: SummaryInput): string {
     '- "deck": 3-4 plain-text sentences (<= 650 characters) giving a clear, self-contained overview: what happened or launched, who/when (if stated), key technical or business details, and its practical impact.',
     '- "keyPoints": an array of 3-4 short plain-text bullet strings (<= 140 characters each).',
     '- "whyItMatters": 1-2 plain-text sentences on why this matters for the AI industry.',
-    '- "brief": a 600-900 word professional article as continuous prose (6-10 paragraphs, blank-line separated). Strong lede, context, key details, implications. No markdown, no headings, no title line. Attribute claims to the source where natural.',
+    '- "brief": a 600-900 word professional article as continuous prose (6-10 paragraphs, blank-line separated). Strong lede, context, key details, implications. No markdown, no headings, no title line. Do not mention the news publisher or aggregator.',
     'Use only facts from the text above.',
   ]
     .filter((line) => line !== '')
