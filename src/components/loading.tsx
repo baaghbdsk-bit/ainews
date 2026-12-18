@@ -11,85 +11,48 @@ export interface NeubenchSpinnerProps {
 }
 
 /**
- * Universal NeuBench 3-Color Circular Spinner.
- * 
- * Features a circular continuous spin displaying the 3 brand colors:
- * - Signal Cyan (#22E6FF)
- * - Marker Yellow (#F5D300)
- * - Molten Orange (#FF6A1A)
- * 
- * Scales seamlessly from 14px (buttons) to 64px (full-page loading).
+ * Universal NeuBench Branching Signal Spinner.
+ *
+ * Uses the same 3-color branching signal-flow emblem as RouteSignalLoading
+ * (Signal Cyan #22E6FF, Marker Yellow #F5D300, Molten Orange #FF6A1A) so every
+ * loading state across the application shares one uniform loader.
  */
 export function NeubenchSpinner({
   size = 24,
   className = '',
-  strokeWidth = 4.5,
   label,
 }: NeubenchSpinnerProps) {
+  const height = size;
+  const width = Math.round(size * 1.72);
   return (
     <span
       className={`neubench-spinner-wrap ${className}`.trim()}
       role="status"
       aria-label={label || 'Loading'}
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#FF6A1A' }}
     >
       <svg
-        className="neubench-spinner-svg"
-        width={size}
-        height={size}
-        viewBox="0 0 44 44"
+        className="neubench-spinner-branch-svg"
+        width={width}
+        height={height}
+        viewBox="0 0 240 140"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         focusable="false"
         aria-hidden="true"
       >
-        {/* Subtle background track */}
-        <circle
-          className="neubench-spinner-track"
-          cx="22"
-          cy="22"
-          r="16"
-          stroke="currentColor"
-          strokeWidth={strokeWidth}
-          opacity="0.12"
-          fill="none"
-        />
-        {/* Arc 1: Signal Cyan */}
-        <circle
-          cx="22"
-          cy="22"
-          r="16"
-          stroke="#22E6FF"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray="25 75.53"
-          strokeDashoffset="0"
-          fill="none"
-        />
-        {/* Arc 2: Marker Yellow */}
-        <circle
-          cx="22"
-          cy="22"
-          r="16"
-          stroke="#F5D300"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray="25 75.53"
-          strokeDashoffset="-33.51"
-          fill="none"
-        />
-        {/* Arc 3: Molten Orange */}
-        <circle
-          cx="22"
-          cy="22"
-          r="16"
-          stroke="#FF6A1A"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray="25 75.53"
-          strokeDashoffset="-67.02"
-          fill="none"
-        />
+        <path className="route-signal-loading__track" d="M12 28 H50 C88 28 80 70 116 70" />
+        <path className="route-signal-loading__track" d="M12 70 H116" />
+        <path className="route-signal-loading__track" d="M12 112 H50 C88 112 80 70 116 70" />
+        <path className="route-signal-loading__track" d="M160 70 H228" />
+        <path className="route-signal-loading__flow route-signal-loading__flow--cyan" d="M12 28 H50 C88 28 80 70 116 70" />
+        <path className="route-signal-loading__flow route-signal-loading__flow--yellow" d="M12 70 H116" />
+        <path className="route-signal-loading__flow route-signal-loading__flow--orange" d="M12 112 H50 C88 112 80 70 116 70" />
+        <path className="route-signal-loading__flow route-signal-loading__flow--route" d="M160 70 H228" />
+        <circle className="route-signal-loading__core" cx="138" cy="70" r="22" />
+        <rect className="route-signal-loading__bar route-signal-loading__bar--cyan" x="126" y="60" width="24" height="4" rx="2" />
+        <rect className="route-signal-loading__bar route-signal-loading__bar--yellow" x="126" y="68" width="24" height="4" rx="2" />
+        <rect className="route-signal-loading__bar route-signal-loading__bar--orange" x="126" y="76" width="24" height="4" rx="2" />
       </svg>
       {label && <span className="sr-only">{label}</span>}
     </span>
