@@ -355,9 +355,20 @@ export function resolveCardSummary(story: {
   };
 
   const primary = cleanSummaryText(story.deck || story.summary || '');
-  if (primary && !isDuplicateOfTitle(primary)) return primary;
-
   const secondary = cleanSummaryText(story.whyItMatters || story.significance || '');
+
+  if (primary && !isDuplicateOfTitle(primary)) {
+    if (
+      primary.length < 240 &&
+      secondary &&
+      !isDuplicateOfTitle(secondary) &&
+      !normalizeForCompare(primary).includes(normalizeForCompare(secondary).slice(0, 40))
+    ) {
+      return `${primary} ${secondary}`;
+    }
+    return primary;
+  }
+
   if (secondary && !isDuplicateOfTitle(secondary)) return secondary;
 
   // Fallback so cards with headline-only RSS rows never render blank.

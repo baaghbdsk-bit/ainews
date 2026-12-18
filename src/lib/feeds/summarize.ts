@@ -291,7 +291,7 @@ export interface StorySummary {
 }
 
 const MAX_PROMPT_BODY_CHARS = 12000;
-const MAX_LLM_DECK_CHARS = 800;
+const MAX_LLM_DECK_CHARS = 1050;
 const MIN_LLM_DECK_CHARS = 40;
 const MAX_KEY_POINTS = 4;
 const MAX_KEY_POINT_CHARS = 160;
@@ -326,7 +326,7 @@ function buildUserPrompt(input: SummaryInput): string {
     '',
     'Return a single JSON object with exactly these keys:',
     '- "headline": a clean, factual, publication-grade headline (<= 110 characters). Remove publisher suffixes (e.g. "- TechCrunch", "| MarkTechPost"), clickbait prefixes ("Exclusive:", "Breaking:"), and year tags.',
-    '- "deck": 2-4 plain-text sentences (<= 650 characters) giving a clear, self-contained overview: what happened or launched, who/when (if stated), key technical or business details, and its practical impact. Even if the article text is thin, summarize clearly without repeating the headline verbatim.',
+    '- "deck": 4-6 plain-text sentences (500-850 characters) giving a rich, self-contained 5-6 line overview: what happened or launched, who/when (if stated), concrete technical or product details, and why it matters / practical impact. Write full, informative context without repeating the headline or adding generic fluff.',
     '- "keyPoints": an array of 3-4 short plain-text bullet strings (<= 140 characters each).',
     '- "whyItMatters": 1-2 plain-text sentences on why this matters for the AI industry.',
     '- "brief": a 600-900 word professional article as continuous prose (6-10 paragraphs, blank-line separated). Strong lede, context, key details, implications. No markdown, no headings, no title line. Do not mention the news publisher or aggregator.',
