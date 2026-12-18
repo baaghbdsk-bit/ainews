@@ -1197,6 +1197,7 @@ export function ExploreTabs({
         continuous = continuous.filter(matchesForYou);
       }
       const dedupedStream = continuous.length > 0 ? deduplicateStories(continuous) : [];
+      dedupedStream.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       return {
         allDayStories: dedupedStream,
         highlightStories: [],
@@ -1258,6 +1259,7 @@ export function ExploreTabs({
               next.push(item);
             }
           }
+          next.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
           return next;
         });
       }

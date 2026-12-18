@@ -60,6 +60,13 @@ export function getDedupTokens(title: string): Set<string> {
   return tokens;
 }
 
+function storyTimestamp(story: { date?: string; event_date?: string }): number | null {
+  const raw = story.date || story.event_date;
+  if (!raw || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return null;
+  const ts = Date.parse(raw.slice(0, 10));
+  return Number.isFinite(ts) ? ts : null;
+}
+
 /**
  * Detects if two stories cover the exact same underlying event/launch/milestone.
  */
@@ -67,6 +74,14 @@ export function areDuplicateStories(
   a: { title: string; date?: string; event_date?: string },
   b: { title: string; date?: string; event_date?: string },
 ): boolean {
+  // Stories more than 3 days apart are distinct news cycles and must never merge
+  // (also prevents an older story from jumping into a newer date's slot).
+  const tsA = storyTimestamp(a);
+  const tsB = storyTimestamp(b);
+  if (tsA !== null && tsB !== null && Math.abs(tsA - tsB) > 3 * 86_400_000) {
+    return false;
+  }
+
   const normA = normalizeTitleForDedup(a.title);
   const normB = normalizeTitleForDedup(b.title);
 
