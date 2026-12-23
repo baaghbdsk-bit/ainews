@@ -30,7 +30,15 @@ jobs:
             out=$(npx tsx scripts/ingest.mjs enrich)
             echo "$out"
             remaining=$(echo "$out" | jq -r '.remaining // 0')
-            [[ -z "$remaining" || "$remaining" == "0" ]] && break
+            enriched=$(echo "$out" | jq -r '.enriched // 0')
+            rate_limited=$(echo "$out" | jq -r '.rateLimited // false')
+            if [[ -z "$remaining" || "$remaining" == "0" ]]; then
+              break
+            fi
+            if [[ "$rate_limited" == "true" && "$enriched" == "0" ]]; then
+              echo "Enrich rate-limited with $remaining remaining; stopping loop cleanly."
+              break
+            fi
           done
       - name: Summarize backlog
         run: |
@@ -38,7 +46,9 @@ jobs:
             out=$(npx tsx scripts/ingest.mjs summarize)
             echo "$out"
             sr=$(echo "$out" | jq -r '.summaryRemaining // 0')
-            [[ "$sr" == "0" ]] && break
+            if [[ -z "$sr" || "$sr" == "0" ]]; then
+              break
+            fi
           done
       - name: Images backlog
         run: |
@@ -46,5 +56,7 @@ jobs:
             out=$(npx tsx scripts/ingest.mjs images)
             echo "$out"
             ir=$(echo "$out" | jq -r '.imagesRemaining // 0')
-            [[ "$ir" == "0" ]] && break
+            if [[ -z "$ir" || "$ir" == "0" ]]; then
+              break
+            fi
           done
