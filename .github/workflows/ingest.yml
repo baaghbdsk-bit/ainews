@@ -43,13 +43,20 @@ jobs:
           done
       - name: Summarize backlog
         run: |
+          prev_sr=""
           for i in $(seq 1 12); do
             out=$(npx tsx scripts/ingest.mjs summarize)
             echo "$out"
             sr=$(echo "$out" | jq -r '.summaryRemaining // 0')
+            rate_limited=$(echo "$out" | jq -r '.rateLimited // false')
             if [[ -z "$sr" || "$sr" == "0" ]]; then
               break
             fi
+            if [[ "$rate_limited" == "true" && "$sr" == "$prev_sr" ]]; then
+              echo "Summarize rate-limited with $sr remaining; stopping loop cleanly."
+              break
+            fi
+            prev_sr="$sr"
           done
       - name: Images backlog
         run: |
