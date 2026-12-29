@@ -30,7 +30,7 @@ export interface ModelBenchmarkScore {
   category: BenchmarkCategory;
   score: number; // percentage (0-100) or ELO (e.g. 1350)
   displayValue: string;
-  unit: '%' | 'ELO';
+  unit: '%' | 'ELO' | 'pts';
   evaluationType: 'Official Report' | 'Independent Evaluation';
   evaluator: string; // e.g. "Anthropic Technical Report", "LMSYS Chatbot Arena", "Artificial Analysis"
   evaluationDate: string; // e.g. "2025-02"
@@ -87,7 +87,7 @@ export interface BenchmarkDefinition {
   name: string;
   shortName: string;
   category: BenchmarkCategory;
-  unit: '%' | 'ELO';
+  unit: '%' | 'ELO' | 'pts';
   description: string;
   whatItMeasures: string;
   realWorldSignificance: string;

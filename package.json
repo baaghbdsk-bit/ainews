@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "overviews:review": "node --experimental-strip-types --env-file=.env.local scripts/repair-overviews.mjs",
     "dev": "next dev",
     "build": "next build",
     "build:worker": "opennextjs-cloudflare build",
@@ -10,7 +11,9 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "npm run test:unit && npm run test:http && npm run test:browser",
-    "test:unit": "npm run test:categories && npm run test:digest && npm run test:benchmarks && npm run test:discovery && npm run test:admin-auth",
+    "test:overviews": "node --experimental-strip-types tests/overviews.mjs",
+    "test:saved": "node --experimental-strip-types tests/saved-library.mjs",
+    "test:unit": "npm run test:saved && npm run test:overviews && npm run test:categories && npm run test:digest && npm run test:benchmarks && npm run test:discovery && npm run test:admin-auth",
     "test:categories": "node --experimental-strip-types tests/category-classification.mjs",
     "test:digest": "node --experimental-strip-types tests/daily-digest.mjs",
     "test:benchmarks": "node --experimental-strip-types tests/benchmarks.mjs",

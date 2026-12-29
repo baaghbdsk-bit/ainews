@@ -2,11 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 
-/** Only ever send the reader to a path on this site. */
-function safeNext(value: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//')) return '/';
-  return value;
-}
+import { returnPath } from '@/lib/auth/registration';
 
 /**
  * Where Supabase sends the reader back after a magic link, an email
@@ -19,14 +15,15 @@ function safeNext(value: string | null): string {
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get('code');
+  const flowId = searchParams.get('sb_flow_id');
   const tokenHash = searchParams.get('token_hash');
   const type = searchParams.get('type') as EmailOtpType | null;
-  const next = safeNext(searchParams.get('next'));
+  const next = returnPath(searchParams.get('next'));
   const isRecovery = type === 'recovery' || next.startsWith('/auth/reset-password');
 
   const failure = () =>
     NextResponse.redirect(
-      isRecovery ? `${origin}/auth/reset-password?error=expired` : `${origin}/`,
+      isRecovery ? `${origin}/auth/reset-password?error=expired` : `${origin}/login?error=expired`,
     );
 
   // Supabase reports an expired or already-used link as query params rather
@@ -39,11 +36,11 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
 
     if (code) {
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
-      if (!error) return NextResponse.redirect(`${origin}${next}`);
-    } else if (tokenHash && type) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
+      if (!error) return NextResponse.redirect(origin + (isRecovery ? '/auth/reset-password' : next));
+    } else if (tokenHash && type && ['email', 'signup', 'magiclink', 'recovery', 'invite', 'email_change'].includes(type)) {
       const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
-      if (!error) return NextResponse.redirect(`${origin}${next}`);
+      if (!error) return NextResponse.redirect(origin + (isRecovery ? '/auth/reset-password' : next));
     }
   } catch {
     // Fall through to the failure destination below.

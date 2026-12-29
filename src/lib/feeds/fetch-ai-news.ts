@@ -316,7 +316,7 @@ function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
   // Strip trailing publisher tags (e.g. "- MarkTechPost", "- Semafor") and
   // clickbait prefixes ("Exclusive / ") so titles read cleanly everywhere.
   title = title
-    .replace(/^(?:exclusive\s*\/\s*|exclusive:\s*|breaking\s*:\s*|watch\s*:\s*)/i, '')
+    .replace(/^(?:exclusive\s*\/\s*|exclusive:\s*|watch\s*:\s*)/i, '')
     .replace(/\s*\[\d{4}\]$/g, '')
     .trim();
   const trailingPublisher = title.match(/^(.{20,}?)\s+[-–—|]\s+([A-Z0-9][A-Za-z0-9.&'’\s/]{1,42})$/);

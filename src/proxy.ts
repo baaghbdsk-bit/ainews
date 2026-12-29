@@ -1,3 +1,4 @@
+import { isAdmin } from '@/lib/auth/editor';
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isSupabaseConfigured, supabaseAnonKey, supabaseUrl } from '@/lib/env';
@@ -34,7 +35,7 @@ export async function proxy(request: NextRequest) {
     });
 
     const { data } = await supabase.auth.getUser();
-    if (data.user?.app_metadata?.role === 'admin') return response;
+    if (isAdmin(data.user)) return response;
   } catch {
     // Fall through to the redirect: the page's own check is the secure one.
   }

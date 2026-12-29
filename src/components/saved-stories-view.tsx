@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Bookmark, Search, Sparkles, ArrowRight } from 'lucide-react';
+import { Bookmark, Search, ArrowRight } from 'lucide-react';
 import { BookmarkButton, ShareButton, UpvoteButton, useBookmarks } from '@/components/story-actions';
 import { useAuth } from '@/lib/auth/store';
 import type { TimelineStoryDisplay } from '@/lib/timeline';
 import { NeubenchLoadingLogo } from '@/components/loading';
 import { cleanTitleEditorial } from '@/lib/editorial-overview';
-import { resolveCardSummary } from '@/components/explore-tabs';
+import { loadLibrary } from '@/lib/saved-library';
+import { resolveCardSummary } from '@/lib/overview';
 
 interface SavedStoriesResult {
   key: string;
@@ -19,64 +20,47 @@ interface SavedStoriesResult {
 const EMPTY_STORIES: TimelineStoryDisplay[] = [];
 
 export function SavedStoriesView() {
-  const [bookmarks, , replaceBookmarks] = useBookmarks();
-  const { status: authStatus } = useAuth();
+  const { bookmarks, sync, retry } = useBookmarks();
+  const { status: authStatus, clientId, openAuth } = useAuth();
+  const [visible, setVisible] = useState(30);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompany, setSelectedCompany] = useState('all');
   const [selectedTopic, setSelectedTopic] = useState('all');
   const [retryCount, setRetryCount] = useState(0);
   const [result, setResult] = useState<SavedStoriesResult | null>(null);
-  const [isRemovingUnavailable, setIsRemovingUnavailable] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const slugsKey = useMemo(() => [...bookmarks].sort().join('\n'), [bookmarks]);
+  const slugsKey = useMemo(() => JSON.stringify([...bookmarks].sort()), [bookmarks]);
+  const requestKey = JSON.stringify([clientId, slugsKey, retryCount]);
 
   useEffect(() => {
-    if (!slugsKey) return;
-
-    let active = true;
-    const slugs = slugsKey.split('\n');
-
-    fetch('/api/stories/saved', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slugs }),
-    })
-      .then(async (response) => {
-        const payload = (await response.json()) as {
-          stories?: TimelineStoryDisplay[];
-          error?: string;
-        };
-        if (!response.ok || !Array.isArray(payload.stories)) {
-          throw new Error(payload.error || `Failed to load saved stories (${response.status})`);
-        }
-        return payload.stories;
-      })
-      .then((stories) => {
-        if (active) setResult({ key: slugsKey, stories, error: null });
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setResult({
-            key: slugsKey,
-            stories: [],
-            error: error instanceof Error ? error.message : 'Failed to load saved stories.',
-          });
-        }
+    if (slugsKey === '[]') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadLibrary<TimelineStoryDisplay>(JSON.parse(slugsKey), async slugs => {
+      const response = await fetch('/api/stories/saved', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slugs }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
+      if (!response.ok) throw new Error();
+      return (await response.json()).stories;
+    }).then(stories => {
+      if (!signal.aborted) setResult({ key: requestKey, stories, error: null });
+    }).catch(() => {
+      if (!signal.aborted) setResult({
+        key: requestKey, stories: [],
+        error: 'We couldn’t load the full list. Your bookmarks are unchanged.',
+      });
+    });
+    return () => controller.abort();
+  }, [requestKey, slugsKey]);
 
-    return () => {
-      active = false;
-    };
-  }, [retryCount, slugsKey]);
-
-  const currentResult = result?.key === slugsKey ? result : null;
-  const isLoading = authStatus === 'loading' || (Boolean(slugsKey) && currentResult === null);
+  const currentResult = result?.key === requestKey ? result : null;
+  const isLoading = authStatus === 'loading' || (sync === 'loading' && !bookmarks.size) ||
+    (bookmarks.size > 0 && !currentResult);
   const stories = currentResult?.stories ?? EMPTY_STORIES;
-  const unavailableSlugs = useMemo(() => {
-    if (!currentResult || currentResult.error) return [];
-    const available = new Set(stories.map((story) => story.slug));
-    return [...bookmarks].filter((slug) => !available.has(slug));
-  }, [bookmarks, currentResult, stories]);
+  const missing = currentResult && !currentResult.error ? bookmarks.size - stories.length : 0;
+  const filtered = Boolean(searchQuery.trim() || selectedCompany !== 'all' || selectedTopic !== 'all');
   const savedStories = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return stories.filter((story) => {
@@ -91,6 +75,7 @@ export function SavedStoriesView() {
         !query ||
         story.title.toLowerCase().includes(query) ||
         story.summary.toLowerCase().includes(query) ||
+        story.deck?.toLowerCase().includes(query) ||
         story.company?.toLowerCase().includes(query)
       );
     });
@@ -105,48 +90,37 @@ export function SavedStoriesView() {
     [stories],
   );
 
-  async function removeUnavailableStories() {
-    if (unavailableSlugs.length === 0 || isRemovingUnavailable) return;
-    setIsRemovingUnavailable(true);
-    setRemoveError(null);
-    try {
-      if (authStatus === 'signed-in') {
-        const response = await fetch('/api/bookmarks', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slugs: unavailableSlugs }),
-        });
-        if (!response.ok) {
-          throw new Error(`Failed to remove unavailable stories (${response.status}).`);
-        }
-      }
-
-      const next = new Set(bookmarks);
-      unavailableSlugs.forEach((slug) => next.delete(slug));
-      replaceBookmarks(next);
-    } catch (error: unknown) {
-      setRemoveError(
-        error instanceof Error ? error.message : 'Failed to remove unavailable stories.',
-      );
-    } finally {
-      setIsRemovingUnavailable(false);
-    }
-  }
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSelectedCompany('all');
+    setSelectedTopic('all');
+    setVisible(30);
+  };
 
   return (
     <main className="ex-body saved-stories-page">
-      <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 4px 14px', flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Bookmark size={20} style={{ color: 'var(--accent)' }} />
-            <div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>Saved Research Dossier</h1>
-              <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-                Your bookmarked stories ({bookmarks.size} saved)
-              </span>
-            </div>
+      <div>
+        <header className="library-heading">
+          <Bookmark size={22} aria-hidden="true" />
+          <div>
+            <h1>Saved stories</h1>
+            <span role="status">
+              {authStatus === 'loading' ? 'Loading…' : sync === 'loading' ? 'Checking your saved stories…'
+                : sync === 'failed' ? 'Sync failed. Your local list may be out of date.'
+                : bookmarks.size + ' saved' + (authStatus === 'guest' ? ' on this device' : ' to your account')}
+            </span>
           </div>
-        </div>
+          {authStatus === 'guest' && <button type="button" onClick={openAuth}>Sign in to sync</button>}
+          {authStatus === 'signed-in' && (
+            <button type="button" disabled={sync === 'loading'} onClick={() => {
+              void retry();
+              setRetryCount(n => n + 1);
+            }}>{sync === 'failed' ? 'Retry sync' : 'Refresh'}</button>
+          )}
+        </header>
+        {missing > 0 && <p className="library-note" role="status">
+          {missing} saved {missing === 1 ? 'story is' : 'stories are'} unavailable right now. We’ve kept your bookmarks.
+        </p>}
 
         <div className="saved-stories-filters">
           <label className="saved-search-control">
@@ -180,6 +154,12 @@ export function SavedStoriesView() {
           </select>
         </div>
 
+        {filtered && !isLoading && !currentResult?.error && (
+          <div className="library-filter-status">
+            <span role="status">{savedStories.length} of {stories.length} available stories</span>
+            <button type="button" onClick={clearFilters}>Clear filters</button>
+          </div>
+        )}
         {isLoading ? (
           <div aria-busy="true">
             <NeubenchLoadingLogo variant="panel" size={44} label="Loading saved stories…" />
@@ -194,46 +174,16 @@ export function SavedStoriesView() {
           </div>
         ) : savedStories.length === 0 ? (
           <div className="ex-empty" style={{ margin: '40px auto' }}>
-            <Bookmark size={40} style={{ opacity: 0.4, marginBottom: 14 }} />
-            <h2>
-              {bookmarks.size === 0
-                ? 'Your Saved Dossier is Empty'
-                : unavailableSlugs.length > 0
-                  ? 'Some saved stories are unavailable'
-                  : 'No saved stories match these filters'}
-            </h2>
-            <p style={{ color: 'var(--muted)', maxWidth: 440, margin: '8px auto 20px' }}>
-              {bookmarks.size === 0
-                ? 'Stories you bookmark appear here for quick access across your research sessions.'
-                : unavailableSlugs.length > 0
-                  ? `${unavailableSlugs.length} saved ${unavailableSlugs.length === 1 ? 'story is' : 'stories are'} no longer available. You can remove ${unavailableSlugs.length === 1 ? 'it' : 'them'} from your saved list.`
-                  : 'Try changing your company, topic, or search filters to find a saved story.'}
-            </p>
-            <div className="ex-empty-actions">
-              {unavailableSlugs.length > 0 && (
-                <button
-                  type="button"
-                  className="ex-btn-primary"
-                  onClick={removeUnavailableStories}
-                  disabled={isRemovingUnavailable}
-                >
-                  {isRemovingUnavailable ? 'Removing…' : 'Remove unavailable stories'}
-                </button>
-              )}
-              <Link href="/latest" className="ex-btn-primary">
-                <Sparkles size={14} />
-                <span>Browse Latest News</span>
-              </Link>
-            </div>
-            {removeError && (
-              <p className="saved-stories-cleanup-error" role="alert">
-                {removeError}
-              </p>
-            )}
+            <h2>{filtered ? 'No matching stories' : sync === 'failed' ? 'Couldn’t refresh your library'
+              : missing ? 'No articles available right now' : 'Save a story to read later'}</h2>
+            <p>{filtered ? 'Try a different search or clear the filters.'
+              : sync === 'failed' ? 'Check your connection and retry sync.'
+              : missing ? 'Try refreshing later.' : 'Choose Save on any article to add it here.'}</p>
+            <Link href="/latest" className="ex-btn-primary">Browse latest news</Link>
           </div>
         ) : (
           <div className="ex-timeline-panels-list" aria-label="Saved AI Dispatches">
-            {savedStories.map((story, index) => {
+            {savedStories.slice(0, visible).map((story, index) => {
               const cleanTitle = cleanTitleEditorial(story.title);
               const cleanSummary = resolveCardSummary(story);
 
@@ -264,7 +214,7 @@ export function SavedStoriesView() {
                       <span>{cleanTitle}</span>
                     )}
                   </h2>
-                  <p className="ex-panel-summary">{cleanSummary}</p>
+                  {cleanSummary && <p className="ex-panel-summary">{cleanSummary}</p>}
                   <div className="ex-panel-footer">
                     <div className="ex-panel-footer-links">
                       {story.sourceUrl && (
@@ -290,6 +240,11 @@ export function SavedStoriesView() {
                 );
               })}
           </div>
+        )}
+        {visible < savedStories.length && (
+          <button type="button" className="ex-btn-primary library-more" onClick={() => setVisible(n => n + 30)}>
+            Show more ({savedStories.length - visible} remaining)
+          </button>
         )}
       </div>
     </main>

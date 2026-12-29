@@ -1,55 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo } from 'react';
+import { useState } from 'react';
 import { Bookmark } from 'lucide-react';
 import { useAuth } from '@/lib/auth/store';
-import { showGuestNotice } from '@/components/auth/guest-notice';
-import { getBookmarkStore, hydrateBookmarks, useBookmarkMirror } from './bookmark-store';
+import { refreshBookmarks, setBookmark, useBookmarkMirror, useBookmarkSync } from './bookmark-store';
 
-/** A guest has no saved stories: saving is an account action. */
-const NO_BOOKMARKS = new Set<string>();
-
-/**
- * The account's saved stories, a way to add or remove one, and a way to
- * replace the whole set.
- *
- * Saving needs an account, so a guest reads as an empty set and is offered
- * the sign-in choice instead of a silent no-op.
- */
-export function useBookmarks(): [Set<string>, (slug: string) => void, (slugs: Set<string>) => void] {
-  const { clientId, user, status, openAuth } = useAuth();
-  const store = useMemo(() => getBookmarkStore(clientId), [clientId]);
+export function useBookmarks() {
+  const { clientId, status } = useAuth();
   const bookmarks = useBookmarkMirror(clientId);
-
-  useEffect(() => {
-    if (!user || status !== 'signed-in') return;
-    void hydrateBookmarks(clientId);
-  }, [clientId, status, user]);
-
-  const toggleBookmark = useCallback(
-    (slug: string) => {
-      if (status !== 'signed-in' || !user) {
-        showGuestNotice('Sign in to save stories.');
-        openAuth();
-        return;
-      }
-
-      const current = store.read();
-      if (current.has(slug)) current.delete(slug);
-      else current.add(slug);
-      store.write(current);
-    },
-    [openAuth, status, store, user],
-  );
-
-  const replaceBookmarks = useCallback(
-    (slugs: Set<string>) => {
-      store.write(slugs);
-    },
-    [store],
-  );
-
-  return [user && status === 'signed-in' ? bookmarks : NO_BOOKMARKS, toggleBookmark, replaceBookmarks];
+  const sync = useBookmarkSync(clientId, status === 'signed-in');
+  return { bookmarks, sync, retry: () => refreshBookmarks(clientId) };
 }
 
 interface BookmarkButtonProps {
@@ -59,63 +19,28 @@ interface BookmarkButtonProps {
   className?: string;
 }
 
-export function BookmarkButton({
-  slug,
-  onBookmarkChange,
-  size = 'sm',
-  className = '',
-}: BookmarkButtonProps) {
-  const { user, clientId, status, openAuth } = useAuth();
-  const store = useMemo(() => getBookmarkStore(clientId), [clientId]);
-  const bookmarks = useBookmarkMirror(clientId);
-  const isSignedIn = status === 'signed-in' && Boolean(user);
-  const bookmarked = isSignedIn && bookmarks.has(slug);
-
-  // A signed-in reader's saved stories live on the account, so the local copy
-  // is reconciled when the identity changes. The reconciliation is shared by
-  // every Save button on the page.
-  useEffect(() => {
-    if (!user || status !== 'signed-in') return;
-    void hydrateBookmarks(clientId);
-  }, [clientId, status, user]);
-
+export function BookmarkButton({ slug, onBookmarkChange, size = 'sm', className = '' }: BookmarkButtonProps) {
+  const { user, clientId, status } = useAuth();
+  const { bookmarks, sync, retry } = useBookmarks();
+  const bookmarked = bookmarks.has(slug);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const handleToggle = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-
-    if (!isSignedIn) {
-      showGuestNotice('Sign in to save stories.');
-      openAuth();
+    if (sync === 'failed') {
+      await retry();
       return;
     }
-
-    const current = store.read();
-    const wasBookmarked = current.has(slug);
-    if (wasBookmarked) current.delete(slug);
-    else current.add(slug);
-    store.write(current);
-    onBookmarkChange?.(slug, !wasBookmarked);
-
-    // Keep the account in step, but never block the local change on it.
-    try {
-      const res = await fetch('/api/bookmarks', {
-        method: wasBookmarked ? 'DELETE' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug }),
-      });
-      if (!res.ok) throw new Error(`Bookmark request failed with ${res.status}`);
-    } catch (err) {
-      console.error('Failed to sync saved story:', err);
-      // Put the button back, so it never claims a save the account does not
-      // have.
-      const reverted = store.read();
-      if (wasBookmarked) reverted.add(slug);
-      else reverted.delete(slug);
-      store.write(reverted);
-      onBookmarkChange?.(slug, wasBookmarked);
-    }
+    setBusy(true);
+    const ok = await setBookmark(clientId, slug, !bookmarked, Boolean(user));
+    setBusy(false);
+    setFailed(!ok && !user);
+    if (ok) onBookmarkChange?.(slug, !bookmarked);
   };
 
+  const label = sync === 'failed' ? 'Retry saved story sync' : failed ? 'Device storage unavailable. Retry save'
+    : bookmarked ? 'Remove from saved stories' : user ? 'Save story for later' : 'Save on this device';
   const isSmall = size === 'sm';
 
   return (
@@ -123,23 +48,19 @@ export function BookmarkButton({
       type="button"
       onClick={handleToggle}
       data-tour-target="bookmark"
-      aria-label={
-        !user
-          ? 'Save story for later - sign in to save'
-          : bookmarked
-            ? 'Remove from saved stories'
-            : 'Save story for later'
-      }
+      disabled={status === 'loading' || busy || sync === 'loading'}
+      aria-busy={busy}
+      aria-label={label}
       aria-pressed={bookmarked}
       className={`story-action-btn bookmark-btn ${bookmarked ? 'is-active' : ''} ${className}`}
-      title={!user ? 'Sign in to save stories' : bookmarked ? 'Saved (click to remove)' : 'Save story for later'}
+      title={label}
     >
       <Bookmark
         size={isSmall ? 14 : 16}
         strokeWidth={bookmarked ? 2.5 : 1.8}
         className={`bookmark-icon ${bookmarked ? 'fill-current' : ''}`}
       />
-      <span className="action-btn-label">{bookmarked ? 'Saved' : 'Save'}</span>
+      <span className="action-btn-label">{busy ? 'Saving…' : sync === 'failed' || failed ? 'Retry' : bookmarked ? 'Saved' : 'Save'}</span>
     </button>
   );
 }

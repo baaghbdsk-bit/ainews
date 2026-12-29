@@ -16,7 +16,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normKey,
   lookupBenchSafe,
@@ -125,7 +125,7 @@ function displayContext(n) {
 }
 
 function perMillion(v) {
-  const n = Number(v);
+  const n = parseScore(v);
   if (!Number.isFinite(n) || n < 0) return null;
   return +(n * 1_000_000).toFixed(4);
 }
@@ -245,7 +245,7 @@ async function fetchOpenRouter() {
       return cached.data;
     }
   }
-  const res = await fetch('https://openrouter.ai/api/v1/models?limit=1000');
+  const res = await fetch('https://openrouter.ai/api/v1/models?limit=1000', { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`OpenRouter ${res.status}`);
   const data = (await res.json()).data;
   fs.mkdirSync(path.dirname(CACHE), { recursive: true });
@@ -267,6 +267,11 @@ function extractNextData(html) {
  * Each leaderboard may list the same base model several times (effort variants,
  * scaffolds). Keep the highest score per normalised model key.
  */
+function parseScore(value) {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
+
 async function loadBenchlmScores() {
   const cache = fs.existsSync(BENCH_CACHE) ? JSON.parse(fs.readFileSync(BENCH_CACHE, 'utf8')) : {};
   const fresh = cache.fetchedAt && Date.now() - cache.fetchedAt < 12 * 3600 * 1000 && !REFRESH;
@@ -280,6 +285,7 @@ async function loadBenchlmScores() {
     }
     try {
       const res = await fetch(`https://benchlm.ai/benchmarks/${bench.slug}`, {
+        signal: AbortSignal.timeout(30000),
         headers: { 'User-Agent': 'Mozilla/5.0' },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -287,7 +293,7 @@ async function loadBenchlmScores() {
       const rows = next?.props?.pageProps?.leaderboard || [];
       const map = new Map();
       for (const row of rows) {
-        const score = Number(row.score);
+        const score = parseScore(row.score);
         if (!Number.isFinite(score) || score < 0 || score > 100) continue;
         const key = normKey(row.slug || row.model);
         if (!key) continue;
@@ -304,6 +310,9 @@ async function loadBenchlmScores() {
       out[bench.id] = new Map();
     }
   }
+
+  const missing = Object.keys(out).filter(id => !out[id].size);
+  if (missing.length) throw new Error('Empty benchmark boards: ' + missing.join(', '));
 
   fs.mkdirSync(path.dirname(BENCH_CACHE), { recursive: true });
   fs.writeFileSync(BENCH_CACHE, JSON.stringify({ fetchedAt: Date.now(), data: cache.data }, null, 0));
@@ -356,6 +365,7 @@ async function loadBenchlmModels(slugs) {
       const slug = queue.shift();
       try {
         const res = await fetch(`https://benchlm.ai/models/${slug}`, {
+          signal: AbortSignal.timeout(30000),
           headers: { 'User-Agent': 'Mozilla/5.0' },
         });
         if (res.ok) {
@@ -365,10 +375,10 @@ async function loadBenchlmModels(slugs) {
             for (const group of page.benchmarkDetails) {
               for (const entry of group.entries || []) {
                 const id = PAGE_ENTRY_IDS[entry.key];
-                if (!id || !Number.isFinite(Number(entry.rawScore))) continue;
+                if (!id || !Number.isFinite(parseScore(entry.rawScore))) continue;
                 if (scores[id] && scores[id].score >= entry.rawScore) continue;
                 scores[id] = {
-                  score: Number(entry.rawScore),
+                  score: parseScore(entry.rawScore),
                   statusLabel: entry.statusLabel,
                   sourceUrl: entry.sourceUrl,
                   provenance: entry.provenance,
@@ -560,9 +570,9 @@ function buildRecords(models, benchlm, benchlmModels, auditLogs = { ambiguous: [
         architecture: m.architecture?.modality,
       },
       pricing: {
-        inputPerMillion: isOpenWeights ? 'Free (Open Weights)' : promptPrice,
-        outputPerMillion: isOpenWeights ? 'Free (Open Weights)' : completionPrice,
-        unit: isOpenWeights ? 'Open weights — self-host or third-party hosting' : 'USD per 1M tokens',
+        inputPerMillion: promptPrice,
+        outputPerMillion: completionPrice,
+        unit: 'USD per 1M tokens',
       },
       benchmarks,
       officialSourceUrl: `https://openrouter.ai/${m.id}`,
@@ -660,10 +670,10 @@ function buildRecords(models, benchlm, benchlmModels, auditLogs = { ambiguous: [
 }
 
 const DEFINITIONS = [
-  { id: 'aa-intelligence', name: 'Artificial Analysis Intelligence Index', shortName: 'AA Intelligence', category: 'General Knowledge', unit: '%', description: 'Composite index aggregating 10+ evaluations of general reasoning and knowledge.', whatItMeasures: 'Broad capability across reasoning, science, coding, and instruction following.', realWorldSignificance: 'Best single proxy for general-purpose model quality.', limitations: 'Composite weighting is proprietary; not directly comparable to vendor-reported scores.' },
-  { id: 'aa-coding', name: 'Artificial Analysis Coding Index', shortName: 'AA Coding', category: 'Coding', unit: '%', description: 'Composite index of coding and software-engineering evaluations.', whatItMeasures: 'Code generation, debugging, and repository-level task performance.', realWorldSignificance: 'Indicates suitability for development tooling and agentic coding.', limitations: 'Scaffold and language coverage vary between underlying evaluations.' },
-  { id: 'aa-agentic', name: 'Artificial Analysis Agentic Index', shortName: 'AA Agentic', category: 'Agentic', unit: '%', description: 'Composite index of tool-use and long-horizon agentic tasks.', whatItMeasures: 'Multi-step planning, tool invocation, and task completion.', realWorldSignificance: 'Predicts reliability in autonomous workflows.', limitations: 'Agent harnesses differ; results are not directly comparable across scaffolds.' },
-  { id: 'aa-coding-agent', name: 'Artificial Analysis Coding Agent Index v2.0', shortName: 'AA Coding Agent', category: 'Coding', unit: '%', description: 'Composite index of coding-agent systems (model + harness) across FrontierCode v1.1, SWE-Atlas-QnA, and Terminal-Bench v4.', whatItMeasures: 'Real-world software engineering capability of model+harness combinations.', realWorldSignificance: 'Indicates suitability for agentic coding workflows; scores are for systems, not base models alone.', limitations: 'Scores combine model and agent harness; not directly comparable to base-model coding benchmarks. Source is display-only mirror from Artificial Analysis.' },
+  { id: 'aa-intelligence', name: 'Artificial Analysis Intelligence Index', shortName: 'AA Intelligence', category: 'General Knowledge', unit: 'pts', description: 'Composite index aggregating 10+ evaluations of general reasoning and knowledge.', whatItMeasures: 'Broad capability across reasoning, science, coding, and instruction following.', realWorldSignificance: 'Best single proxy for general-purpose model quality.', limitations: 'Composite weighting is proprietary; not directly comparable to vendor-reported scores.' },
+  { id: 'aa-coding', name: 'Artificial Analysis Coding Index', shortName: 'AA Coding', category: 'Coding', unit: 'pts', description: 'Composite index of coding and software-engineering evaluations.', whatItMeasures: 'Code generation, debugging, and repository-level task performance.', realWorldSignificance: 'Indicates suitability for development tooling and agentic coding.', limitations: 'Scaffold and language coverage vary between underlying evaluations.' },
+  { id: 'aa-agentic', name: 'Artificial Analysis Agentic Index', shortName: 'AA Agentic', category: 'Agentic', unit: 'pts', description: 'Composite index of tool-use and long-horizon agentic tasks.', whatItMeasures: 'Multi-step planning, tool invocation, and task completion.', realWorldSignificance: 'Predicts reliability in autonomous workflows.', limitations: 'Agent harnesses differ; results are not directly comparable across scaffolds.' },
+  { id: 'aa-coding-agent', name: 'Artificial Analysis Coding Agent Index v2.0', shortName: 'AA Coding Agent', category: 'Coding', unit: 'pts', description: 'Composite index of coding-agent systems (model + harness) across FrontierCode v1.1, SWE-Atlas-QnA, and Terminal-Bench v4.', whatItMeasures: 'Real-world software engineering capability of model+harness combinations.', realWorldSignificance: 'Indicates suitability for agentic coding workflows; scores are for systems, not base models alone.', limitations: 'Scores combine model and agent harness; not directly comparable to base-model coding benchmarks. Source is display-only mirror from Artificial Analysis.' },
   { id: 'swe-bench-pro', name: 'SWE-bench Pro', shortName: 'SWE Pro', category: 'Coding', unit: '%', description: 'Harder, contamination-resistant successor to SWE-bench spanning multiple languages.', whatItMeasures: 'Long-horizon repository repair on professional tasks.', realWorldSignificance: 'Current frontier coding signal now that Verified is saturating.', limitations: 'Newer benchmark with fewer independent replications.' },
   { id: 'terminal-bench', name: 'Terminal-Bench 4.0', shortName: 'Terminal 4.0', category: 'Agentic', unit: '%', description: 'Sandboxed command-line tasks requiring shell and file-system operation.', whatItMeasures: 'Autonomous terminal operation and environment debugging.', realWorldSignificance: 'Measures readiness for DevOps and coding-agent deployments.', limitations: 'Agent harness strongly affects results; version 4.0 differs from earlier releases.' },
   { id: 'arc-agi', name: 'ARC-AGI-2', shortName: 'ARC-AGI-2', category: 'Reasoning', unit: '%', description: 'Novel visual grid puzzles requiring abstract rule induction.', whatItMeasures: 'Few-shot abstraction without memorized knowledge.', realWorldSignificance: 'Evidence of genuine generalization rather than recall.', limitations: 'Narrow puzzle format; expensive to run; scores depend on effort setting.' },
@@ -816,5 +826,38 @@ if (auditLogs.rejected.length > 0) {
   }
 }
 
-fs.writeFileSync(OUT, render(records, DEFINITIONS));
+for (const model of records) {
+  for (const score of Object.values(model.benchmarks)) {
+    if (score.benchmarkId.startsWith('aa-')) {
+      score.unit = 'pts';
+      score.displayValue = score.score.toFixed(1) + ' pts';
+    }
+  }
+}
+const required = [...Object.keys(benchlm), 'aa-intelligence', 'design-arena'];
+const absent = required.filter(id => !records.some(model => model.benchmarks[id]));
+if (absent.length) throw new Error('Refusing to publish without scores for ' + absent.join(', '));
+async function previousSnapshot() {
+  if (!fs.existsSync(OUT)) return { date: '', scores: {} };
+  const prior = await import(pathToFileURL(OUT).href);
+  const date = prior.AI_MODELS_DATA[0]?.lastAuditedDate;
+  if (!date || date >= TODAY) return prior.PREVIOUS_SNAPSHOT ?? { date: '', scores: {} };
+  const scores = {};
+  for (const model of prior.AI_MODELS_DATA) {
+    const current = records.find(row => row.id === model.id);
+    if (!current || current.specs.releaseDate !== model.specs.releaseDate) continue;
+    for (const [key, old] of Object.entries(model.benchmarks)) {
+      const next = current.benchmarks[key];
+      const version = result => result.datasetVersion?.replace(/ \(BenchLM snapshot [\d-]+\)$/, '');
+      if (!next || old.name !== next.name || old.evaluator !== next.evaluator ||
+          old.sourceUrl !== next.sourceUrl || version(old) !== version(next)) continue;
+      (scores[model.id] ??= {})[key] = old.score;
+    }
+  }
+  return { date, scores };
+}
+
+const previous = await previousSnapshot();
+const history = 'export const PREVIOUS_SNAPSHOT: { date: string; scores: Record<string, Record<string, number>> } = ';
+fs.writeFileSync(OUT, render(records, DEFINITIONS) + '\n' + history + JSON.stringify(previous, null, 2) + ';\n');
 console.log(`\nWrote ${path.relative(ROOT, OUT)}`);

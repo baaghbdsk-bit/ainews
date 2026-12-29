@@ -36,6 +36,7 @@ export async function resolve(specifier, context, next) {
 
 register(`data:text/javascript,${encodeURIComponent(EXTENSION_RESOLVER)}`);
 
+const { monthlyCost, shortlist } = await import('../src/lib/benchmarks/finder.ts');
 const { AI_MODELS_DATA, BENCHMARK_DEFINITIONS } = await import(
   '../src/lib/benchmarks/data.ts'
 );
@@ -96,6 +97,22 @@ console.log('='.repeat(70));
 // -----------------------------------------------------------------
 // 1. Catalogue Window & Composition
 // -----------------------------------------------------------------
+const fixture = (id, score, price, isOpenWeights = false) => ({
+  id, specs: { isOpenWeights }, pricing: { inputPerMillion: price, outputPerMillion: 4 },
+  benchmarks: { coding: { score } },
+});
+const candidates = [fixture('a', 90, 3), fixture('b', 80, 1, true), fixture('c', 99, null, true)];
+const usage = { input: 2, output: 0.5, open: false, gains: false, budget: null };
+const findModels = changes => shortlist(candidates, 'coding', { a: { coding: 91 }, b: { coding: 75 } },
+  { ...usage, ...changes });
+assert(monthlyCost(candidates[0], 2, 0.5) === 8, 'Monthly estimate includes both token rates');
+assert(monthlyCost(candidates[2], 1, 1) === null, 'Open weights do not imply free API access');
+assert(findModels({ budget: 4 }).map(r => r.model.id).join() === 'b', 'Budget includes exact matches and excludes unknown prices');
+assert(findModels({ open: true }).map(r => r.model.id).join() === 'c,b', 'Open-weight filter preserves unpriced options without a budget');
+assert(findModels({ gains: true }).map(r => r.delta).join() === '5', 'Increases exclude missing and declining results');
+assert(!findModels({ input: -1 }).length && !findModels({ budget: 0 }).length, 'Negative volumes and unaffordable requests yield no matches');
+assert(!shortlist(candidates, 'missing', {}, usage).length, 'No substitution on an unreported task');
+
 const outOfWindow = AI_MODELS_DATA.filter((m) => m.specs.releaseDate < WINDOW_START);
 assert(
   outOfWindow.length === 0,
@@ -338,6 +355,9 @@ assert(
   `Official: ${officialScores}, Independent: ${independentScores}`
 );
 assert(dateIssues.length === 0, 'Evaluation and verification dates are valid and ordered', dateIssues.slice(0, 3).join('; '));
+assert(AI_MODELS_DATA.every(model => Object.entries(model.benchmarks).every(([key, result]) =>
+  !key.startsWith('aa-') || (result.unit === 'pts' && result.displayValue.endsWith(' pts'))
+)), 'Artificial Analysis indices display points');
 assert(displayIssues.length === 0, 'displayValue matches the numeric score', displayIssues.slice(0, 3).join('; '));
 assert(placeholderNotes.length === 0, 'No placeholder provenance text remains', placeholderNotes.slice(0, 3).join(', '));
 assert(crossVendorScores.length === 0, 'No score cites another lab as its source URL', crossVendorScores.join(', '));

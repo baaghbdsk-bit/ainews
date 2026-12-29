@@ -36,7 +36,7 @@ export async function getAdminUsersList(): Promise<AdminUserItem[]> {
     }
 
     return data.users.map((u) => {
-      const isUserAdmin = u.app_metadata?.role === 'admin' || u.app_metadata?.role === 'editor';
+      const isUserAdmin = u.app_metadata?.role === 'admin';
       const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
       const displayName =
         (typeof meta.full_name === 'string' && meta.full_name) ||
@@ -58,7 +58,7 @@ export async function getAdminUsersList(): Promise<AdminUserItem[]> {
         createdAt: u.created_at,
         lastSignInAt: u.last_sign_in_at ?? undefined,
         provider,
-        emailVerified: Boolean(u.email_confirmed_at || meta.neubench_email_verified === true),
+        emailVerified: Boolean(u.email_confirmed_at),
       };
     });
   } catch (err) {

@@ -15,12 +15,12 @@ interface RadarDimension {
 }
 
 const RADAR_DIMENSIONS: RadarDimension[] = [
-  { key: 'reasoning', label: 'Reasoning', sub: 'GPQA / ARC', sourceDesc: 'GPQA Diamond, ARC-AGI-2, HLE' },
-  { key: 'coding', label: 'Coding', sub: 'SWE Pro / AA', sourceDesc: 'SWE-bench Pro, AA Coding' },
-  { key: 'agentic', label: 'Agentic', sub: 'Terminal 4.0', sourceDesc: 'Terminal-Bench 4.0 & AA Agentic' },
-  { key: 'math', label: 'Mathematics', sub: 'FrontierMath', sourceDesc: 'FrontierMath v2 (Tiers 1-3)' },
-  { key: 'preference', label: 'Preference', sub: 'Design ELO', sourceDesc: 'Design Arena human preference' },
-  { key: 'general', label: 'General', sub: 'AA Index', sourceDesc: 'Artificial Analysis Intelligence Index' },
+  { key: 'gpqa-diamond', label: 'Science', sub: 'GPQA Diamond', sourceDesc: 'GPQA Diamond' },
+  { key: 'swe-bench-pro', label: 'Coding', sub: 'SWE Pro', sourceDesc: 'SWE-bench Pro' },
+  { key: 'terminal-bench', label: 'Terminal', sub: 'Terminal-Bench', sourceDesc: 'Terminal-Bench 4.0' },
+  { key: 'frontiermath', label: 'Math', sub: 'FrontierMath', sourceDesc: 'FrontierMath' },
+  { key: 'arc-agi', label: 'Reasoning', sub: 'ARC-AGI-2', sourceDesc: 'ARC-AGI-2' },
+  { key: 'hle', label: 'Knowledge', sub: 'HLE', sourceDesc: "Humanity's Last Exam" },
 ];
 
 const COLOR_MAP: Record<string, { stroke: string; fill: string; dot: string; glow: string }> = {
@@ -62,57 +62,11 @@ const COLOR_MAP: Record<string, { stroke: string; fill: string; dot: string; glo
   },
 };
 
-function getModelDimensionScore(model: AIModelRecord, dimKey: string): { score: number; rawText: string; hasData: boolean } {
-  const b = model.benchmarks;
-  switch (dimKey) {
-    case 'reasoning': {
-      const gpqa = b['gpqa-diamond']?.score;
-      const arc = b['arc-agi']?.score;
-      const hle = b['hle']?.score;
-      const aaInt = b['aa-intelligence']?.score;
-      if (typeof gpqa === 'number') return { score: Math.round(gpqa), rawText: `GPQA: ${gpqa}%`, hasData: true };
-      if (typeof arc === 'number') return { score: Math.round(arc), rawText: `ARC-AGI-2: ${arc}%`, hasData: true };
-      if (typeof hle === 'number') return { score: Math.round(hle), rawText: `HLE: ${hle}%`, hasData: true };
-      if (typeof aaInt === 'number') return { score: Math.round(aaInt), rawText: `AA Index: ${aaInt}%`, hasData: true };
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    case 'coding': {
-      const pro = b['swe-bench-pro']?.score;
-      const aaCode = b['aa-coding']?.score;
-      if (typeof pro === 'number') return { score: Math.round(pro), rawText: `SWE-bench Pro: ${pro}%`, hasData: true };
-      if (typeof aaCode === 'number') return { score: Math.round(aaCode), rawText: `AA Coding: ${aaCode}%`, hasData: true };
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    case 'agentic': {
-      const terminal = b['terminal-bench']?.score;
-      const agenticIndex = b['aa-agentic']?.score;
-      if (typeof terminal === 'number') return { score: Math.round(terminal), rawText: `Terminal 4.0: ${terminal}%`, hasData: true };
-      if (typeof agenticIndex === 'number') return { score: Math.round(agenticIndex), rawText: `AA Agentic: ${agenticIndex}%`, hasData: true };
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    case 'math': {
-      const frontier = b['frontiermath']?.score;
-      if (typeof frontier === 'number') return { score: Math.round(frontier), rawText: `FrontierMath: ${frontier}%`, hasData: true };
-      const aaInt = b['aa-intelligence']?.score;
-      if (typeof aaInt === 'number') return { score: Math.round(aaInt), rawText: `AA Index: ${aaInt}%`, hasData: true };
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    case 'preference': {
-      const arena = b['design-arena']?.score;
-      if (typeof arena === 'number') {
-        const normalized = Math.min(100, Math.max(10, Math.round(((arena - 1000) / 450) * 100)));
-        return { score: normalized, rawText: `${Math.round(arena)} ELO`, hasData: true };
-      }
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    case 'general': {
-      const aaInt = b['aa-intelligence']?.score;
-      if (typeof aaInt === 'number') return { score: Math.round(aaInt), rawText: `AA Index: ${aaInt}%`, hasData: true };
-      return { score: 0, rawText: 'Not reported', hasData: false };
-    }
-    default:
-      return { score: 0, rawText: 'Not reported', hasData: false };
-  }
+function getModelDimensionScore(model: AIModelRecord, dimKey: string) {
+  const result = model.benchmarks[dimKey];
+  return result
+    ? { score: result.score, rawText: result.displayValue, hasData: true }
+    : { score: 0, rawText: 'Not reported', hasData: false };
 }
 
 export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
@@ -152,7 +106,7 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
     return selectedModels.map((model) => {
       const points = RADAR_DIMENSIONS.map((dim, i) => {
         const { score, hasData } = getModelDimensionScore(model, dim.key);
-        const ratio = hasData ? Math.max(0.12, Math.min(1.0, score / 100)) : 0.04;
+        const ratio = score / 100;
         const angle = i * angleStep - Math.PI / 2;
         const x = center + radius * ratio * Math.cos(angle);
         const y = center + radius * ratio * Math.sin(angle);
@@ -170,7 +124,7 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
           <div className="radar-tag">Multi-Axis Synthesis</div>
           <h3 className="radar-title">Relative Capability Radar</h3>
           <p className="radar-subtitle">
-            Normalized 6-dimension evaluation comparing reasoning, software engineering, agentic terminal use, mathematical research, human design preference, and the Artificial Analysis Intelligence Index.
+            Each axis shows one test on a 0–100% scale. Gaps mean no reported score. Leaders need at least two results.
           </p>
         </div>
 
@@ -273,7 +227,8 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
 
               return (
                 <g key={model.id} className="radar-model-group" opacity={opacity}>
-                  <polygon
+                  {points.every(pt => pt.hasData) ? (
+                    <polygon
                     points={pathStr}
                     fill={colors.fill}
                     stroke={colors.stroke}
@@ -284,8 +239,15 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
                       transition: 'opacity 180ms ease, stroke-width 180ms ease',
                     }}
                   />
+                  ) : points.map((pt, index) => {
+                    const next = points[(index + 1) % points.length];
+                    return pt.hasData && next.hasData && (
+                      <line key={pt.dimKey} x1={pt.x} y1={pt.y} x2={next.x} y2={next.y}
+                        stroke={colors.stroke} strokeWidth={isHovered ? 2.5 : 1.6} />
+                    );
+                  })}
                   {/* Point dots */}
-                  {points.map((pt, pIdx) => (
+                  {points.map((pt, pIdx) => pt.hasData && (
                     <circle
                       key={pIdx}
                       cx={pt.x}
@@ -357,7 +319,7 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
                 .filter((entry) => entry.hasData)
                 .sort((a, b) => b.score - a.score);
 
-              const leader = scores[0];
+              const leader = scores.length >= 2 && scores[0].score > scores[1].score ? scores[0] : null;
 
               return (
                 <div key={dim.key} className="radar-dim-row">
@@ -377,7 +339,7 @@ export function ModelRadarGraph({ selectedModels }: ModelRadarGraphProps) {
                         <span className="radar-leader-val">{leader.rawText}</span>
                       </div>
                     ) : (
-                      <span className="radar-none-text">—</span>
+                      <span className="radar-none-text">{scores.length > 1 ? `Tie · ${scores[0].rawText}` : scores.length ? `Only ${scores[0].model.name} · ${scores[0].rawText}` : "No results"}</span>
                     )}
                   </div>
                 </div>

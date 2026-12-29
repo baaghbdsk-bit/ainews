@@ -14,7 +14,7 @@ import {
 import { useAuth } from '@/lib/auth/store';
 import { NeubenchSpinner } from '@/components/loading';
 
-export function ResetPasswordForm() {
+export function ResetPasswordForm({ expired = false }: { expired?: boolean }) {
   const { status, user, updatePassword, resetPassword, openAuth } = useAuth();
   const router = useRouter();
   const [password, setPassword] = useState('');
@@ -44,8 +44,8 @@ export function ResetPasswordForm() {
     event.preventDefault();
     setError(null);
 
-    if (password.length < 6) {
-      setError('Use at least 6 characters.');
+    if (password.length < 8 || password.length > 72) {
+      setError('Use 8 to 72 characters.');
       return;
     }
     if (password !== confirm) {
@@ -113,7 +113,7 @@ export function ResetPasswordForm() {
               Open the timeline
             </button>
           </div>
-        ) : status === 'signed-in' ? (
+        ) : status === 'signed-in' && !expired ? (
           <>
             <div className="auth-head">
               <span className="auth-kicker">
@@ -136,11 +136,11 @@ export function ResetPasswordForm() {
                 ref={passwordRef}
                 type="password"
                 className="auth-input"
-                placeholder="At least 6 characters"
+                placeholder="8 to 72 characters"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete="new-password"
-                minLength={6}
+                minLength={8}
                 maxLength={72}
                 required
                 disabled={busy}
@@ -157,7 +157,7 @@ export function ResetPasswordForm() {
                 value={confirm}
                 onChange={(event) => setConfirm(event.target.value)}
                 autoComplete="new-password"
-                minLength={6}
+                minLength={8}
                 maxLength={72}
                 required
                 disabled={busy}

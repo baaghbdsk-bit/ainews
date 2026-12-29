@@ -99,7 +99,7 @@ export function AccountButton({ iconOnly = false }: { iconOnly?: boolean }) {
     user.email?.split('@')[0] ||
     'Account';
   const emailVerified =
-    user.user_metadata?.neubench_email_verified === true || Boolean(user.email_confirmed_at);
+    Boolean(user.email_confirmed_at);
   const userIsAdmin = isAdmin(user);
 
   return (

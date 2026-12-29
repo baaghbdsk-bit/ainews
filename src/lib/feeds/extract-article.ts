@@ -2,6 +2,7 @@ import { extractFromHtml } from '@extractus/article-extractor';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { resolvePublisherUrl } from '@/lib/discovery/google-news';
+import { isReaderArtifact } from '../overview';
 
 /**
  * Fetch a story's source page and extract its article text — zero cost, no API
@@ -375,8 +376,12 @@ export async function extractArticle(url: string): Promise<ExtractOutcome> {
 
     if (article?.content) {
       const paragraphs = htmlToParagraphs(article.content);
+      const description = stripTags(article.description ?? '');
+      if (description.length >= 80 && description.length <= 500 && !paragraphs.some(p => p.includes(description))) {
+        paragraphs.unshift(description);
+      }
       let body = paragraphs.join('\n\n');
-      if (body.length >= MIN_BODY_CHARS) {
+      if (body.length >= MIN_BODY_CHARS || (body.length >= 240 && paragraphs.length >= 2)) {
         if (body.length > MAX_BODY_CHARS) {
           body = body.slice(0, MAX_BODY_CHARS);
           const lastBreak = body.lastIndexOf('\n\n');
@@ -393,7 +398,8 @@ export async function extractArticle(url: string): Promise<ExtractOutcome> {
 
   // Fallback: Zero-cost public reader proxy (r.jina.ai) to bypass bot blocking & client rendering.
   // Only a URL that already passed the public-https check is ever forwarded.
-  const jinaArticle = await fetchWithJinaReader(parsed.toString());
+  if (finalUrl.hostname === 'news.google.com') return { status: 'unavailable' };
+  const jinaArticle = await fetchWithJinaReader(finalUrl.toString());
   if (jinaArticle) {
     if (fetched.kind === 'ok') {
       jinaArticle.imageUrl = leadImageFromHtml(fetched.html, finalUrl);
@@ -430,9 +436,11 @@ async function fetchWithJinaReader(url: string): Promise<ExtractedArticle | null
     if (!text || text.length < MIN_BODY_CHARS) return null;
 
     const rawParagraphs = text
+      .replace(/^[\s\S]*?^Markdown Content:\s*/im, '')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
       .split(/\n{2,}/)
       .map((p) => p.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[#*`_]/g, '').trim())
-      .filter((p) => p.length >= MIN_PARAGRAPH_CHARS && !p.toLowerCase().startsWith('http'));
+      .filter((p) => p.length >= MIN_PARAGRAPH_CHARS && !p.toLowerCase().startsWith('http') && !isReaderArtifact(p));
 
     if (rawParagraphs.length === 0) return null;
     let body = rawParagraphs.slice(0, MAX_PARAGRAPHS).join('\n\n');

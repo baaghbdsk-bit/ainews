@@ -139,7 +139,7 @@ export function WelcomeGate() {
             Read the AI timeline
           </h2>
           <p className="auth-subtitle">
-            Sign in to vote and save stories, or explore the timeline as a guest.
+            Read and save stories on this device. Sign in to sync them across devices.
           </p>
         </div>
 
@@ -155,7 +155,7 @@ export function WelcomeGate() {
         </div>
 
         <p className="auth-guest-note">
-          Guests can read every story. Voting and saving need an account.
+          Confirm your email to vote and sync your feed.
         </p>
       </div>
     </div>

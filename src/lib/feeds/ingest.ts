@@ -1,3 +1,4 @@
+import { isFullOverview, resolveCardSummary } from '../overview';
 import { FEEDS, loadFeed, AI_NEWS_TAG, type Story } from './fetch-ai-news';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath, revalidateTag } from 'next/cache';
@@ -413,8 +414,6 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
     rateLimited = rateLimited || enrich.rateLimited;
   }
 
-  // 6. Generate reader-facing summaries (deck / key points / brief) from the
-  //    stored body, upgrading extractive decks to LLM ones once a key exists.
   if (!options.enrichOnly && !options.imagesOnly) {
     const summary = await summarizeStories(
       supabase,
@@ -507,6 +506,7 @@ type PendingRow = {
   id: string;
   source_url: string | null;
   enrich_attempts: number;
+  deck: string | null;
   title: string;
   summary: string;
   source: string;
@@ -519,7 +519,7 @@ async function enrichStories(
 ): Promise<{ enriched: number; remaining: number; rateLimited: boolean }> {
   const { data, error } = await supabase
     .from('stories')
-    .select('id, source_url, enrich_attempts, title, summary, source')
+    .select('id, source_url, enrich_attempts, deck, title, summary, source')
     .eq('status', 'published')
     .is('body', null)
     .lt('enrich_attempts', ENRICH_RETRY_LIMIT)
@@ -545,10 +545,16 @@ async function enrichStories(
       const outcome = await extractArticle(row.source_url);
 
       if (outcome.status === 'ok') {
+        const fresh = extractiveSummary({ ...row, body: outcome.article.body }).deck;
+        const previous = resolveCardSummary(row);
         const { error: updateErr } = await supabase
           .from('stories')
           .update({
             body: outcome.article.body,
+            // An excerpt-only pass may have exhausted its retries before the article arrived.
+            summary_attempts: 0,
+            llm_model: null,
+            ...(fresh.length > previous.length ? { deck: fresh } : {}),
             // Re-derive with the freshly extracted body so the stored label
             // matches what read-time extraction used to produce.
             company:
@@ -745,14 +751,6 @@ type SummaryRow = {
   deck: string | null;
 };
 
-/**
- * Generates a reader-facing summary for each story that still needs one. When
- * an LLM API key is configured the LLM writes a deck, key points, a
- * "why it matters" line, and a professional brief grounded on the stored body;
- * otherwise the zero-cost extractive fallback fills `deck`. Rows that already
- * have an extractive deck are re-visited (and upgraded) once a key appears,
- * bounded by `summary_attempts`.
- */
 async function summarizeStories(
   supabase: Client,
   limit: number,
@@ -771,12 +769,8 @@ async function summarizeStories(
     .lt('summary_attempts', SUMMARY_RETRY_LIMIT);
   queue = needsSummary ? queue.or(needsSummary) : queue.is('deck', null);
 
-  // Rows with no deck at all come first (a missing deck is a visible gap on the
-  // timeline) and then newest-first. Without an LLM key every candidate is
-  // deckless, so this ordering only matters once a key exists and there are both
-  // missing decks and extractive decks eligible for an upgrade.
   const { data, error } = await queue
-    .order('deck', { ascending: true, nullsFirst: true })
+    .order('summary_attempts', { ascending: true })
     .order('event_date', { ascending: false })
     .limit(limit);
 
@@ -807,7 +801,8 @@ async function summarizeStories(
   const worker = async () => {
     while (cursor < rows.length) {
       const row = rows[cursor++];
-      const useLlm = llmAvailable && !providerDown && llmCallsUsed < llmTopLimit;
+      const hasMaterial = Boolean(row.body || resolveCardSummary({ title: row.title, summary: row.summary }));
+      const useLlm = hasMaterial && llmAvailable && !providerDown && llmCallsUsed < llmTopLimit;
 
       if (useLlm) {
         const wait = lastCallAt + MIN_LLM_GAP_MS - Date.now();
@@ -826,95 +821,30 @@ async function summarizeStories(
       const outcome = useLlm ? await summarizeArticle(input) : extractiveSummary(input);
       const now = new Date().toISOString();
 
-      if (outcome.model) {
-        const { error: updateErr } = await supabase
-          .from('stories')
-          .update({
-            ...(outcome.cleanTitle && outcome.cleanTitle !== row.title
-              ? { title: outcome.cleanTitle }
-              : {}),
-            deck: outcome.deck,
-            key_points: outcome.keyPoints,
-            why_it_matters: outcome.whyItMatters,
-            brief: outcome.brief,
-            llm_model: outcome.model,
-            llm_generated_at: now,
-            summary_attempts: row.summary_attempts + 1,
-          })
-          .eq('id', row.id);
-        if (updateErr) errors.push(`Failed to save summary for ${row.id}: ${updateErr.message}`);
-        else summarized++;
-        continue;
-      }
-
       if (outcome.rateLimited) {
-        // The provider is throttling us. Save the zero-cost extractive summary if
-        // the row has no deck, without bumping the attempt counter so it can be
-        // upgraded later.
         rateLimited = true;
-        if (!row.deck && outcome.deck) {
-          const { error: updateErr } = await supabase
-            .from('stories')
-            .update({
-              deck: outcome.deck,
-              key_points: outcome.keyPoints,
-              why_it_matters: outcome.whyItMatters,
-              brief: outcome.brief,
-              llm_generated_at: now,
-            })
-            .eq('id', row.id);
-          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
-          else summarized++;
-        }
-        continue;
+        providerDown = true;
       }
+      if (outcome.providerFailed && ++providerFailures >= SUMMARY_PROVIDER_FAILURE_LIMIT) providerDown = true;
 
-      if (outcome.providerFailed) {
-        // The LLM is enabled but unreachable/rejecting us: leave the attempt
-        // budget alone, backfill the extractive summary if needed, and switch
-        // remaining rows to zero-cost extractive once the provider is down.
-        if (++providerFailures >= SUMMARY_PROVIDER_FAILURE_LIMIT) providerDown = true;
-        if (!row.deck && outcome.deck) {
-          const { error: updateErr } = await supabase
-            .from('stories')
-            .update({
-              deck: outcome.deck,
-              key_points: outcome.keyPoints,
-              why_it_matters: outcome.whyItMatters,
-              brief: outcome.brief,
-              llm_generated_at: now,
-            })
-            .eq('id', row.id);
-          if (updateErr) errors.push(`Failed to save fallback deck for ${row.id}: ${updateErr.message}`);
-          else summarized++;
-        }
-        continue;
-      }
+      const previous = resolveCardSummary({ title: row.title, deck: row.deck });
+      const improve = Boolean(outcome.deck) && (Boolean(outcome.model) ||
+        (!isFullOverview(previous) && outcome.deck.length > previous.length));
+      const retryLater = outcome.rateLimited || outcome.providerFailed || (hasMaterial && llmAvailable && !useLlm);
+      if (!improve && retryLater) continue;
 
-      // LLM not in play (no key or top-limit reached): save extractive summary
-      // for deckless rows; skip bumping attempts if we only skipped LLM to save cost.
-      if (!row.deck && outcome.deck) {
-        const { error: updateErr } = await supabase
-          .from('stories')
-          .update({
-            deck: outcome.deck,
-            key_points: outcome.keyPoints,
-            why_it_matters: outcome.whyItMatters,
-            brief: outcome.brief,
-            llm_model: null,
-            llm_generated_at: now,
-            ...(llmAvailable ? {} : { summary_attempts: row.summary_attempts + 1 }),
-          })
-          .eq('id', row.id);
-        if (updateErr) errors.push(`Failed to save summary for ${row.id}: ${updateErr.message}`);
-        else summarized++;
-      } else if (!llmAvailable) {
-        const { error: updateErr } = await supabase
-          .from('stories')
-          .update({ summary_attempts: row.summary_attempts + 1 })
-          .eq('id', row.id);
-        if (updateErr) errors.push(`Failed to update summary attempts for ${row.id}: ${updateErr.message}`);
-      }
+      const { error: updateErr } = await supabase.from('stories').update({
+        ...(improve ? {
+          deck: outcome.deck,
+          llm_model: outcome.model,
+          llm_generated_at: now,
+        } : {}),
+        ...(!retryLater ? {
+          summary_attempts: !hasMaterial || outcome.insufficientEvidence ? SUMMARY_RETRY_LIMIT : row.summary_attempts + 1,
+        } : {}),
+      }).eq('id', row.id);
+      if (updateErr) errors.push('Failed to save overview for ' + row.id + ': ' + updateErr.message);
+      else if (improve) summarized++;
     }
   };
 

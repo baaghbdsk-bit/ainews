@@ -37,13 +37,11 @@ export function BenchmarkGridCard({ benchmark, selectedModels }: BenchmarkGridCa
     const runnerScore = runnerUpModel.benchmarks[benchmark.id].score;
     const diff = leaderScore - runnerScore;
     if (diff > 0) {
-      leaderDeltaText = `+${isElo ? Math.round(diff) + ' ELO' : diff.toFixed(1) + '%'} over ${runnerUpModel.name}`;
+      leaderDeltaText = `+${isElo ? Math.round(diff) + ' ELO' : diff.toFixed(1) + (benchmark.unit === 'pts' ? ' pts' : ' pp')} over ${runnerUpModel.name}`;
     } else if (diff === 0) {
       isTie = true;
       leaderDeltaText = `Tied for 1st with ${runnerUpModel.name}`;
     }
-  } else if (leaderModel && reportedModels.length === 1 && selectedModels.length > 1) {
-    leaderDeltaText = 'Sole evaluated model in selection';
   }
 
   const catSlug = benchmark.category.toLowerCase().replace(/\s+/g, '-');
@@ -58,7 +56,7 @@ export function BenchmarkGridCard({ benchmark, selectedModels }: BenchmarkGridCa
               <span className="domain-badge-dot" aria-hidden="true" />
               {benchmark.category}
             </span>
-            <span className="bench-card-unit">{isElo ? 'ELO Rating' : '% Benchmark Score'}</span>
+            <span className="bench-card-unit">{isElo ? 'ELO Rating' : benchmark.unit === 'pts' ? 'Index points' : '% Benchmark Score'}</span>
             <span className="bench-card-coverage" title={`${reportedModels.length} of ${selectedModels.length} compared models report this benchmark`}>
               {reportedModels.length}/{selectedModels.length} reported
             </span>
@@ -123,17 +121,18 @@ export function BenchmarkGridCard({ benchmark, selectedModels }: BenchmarkGridCa
 
       {/* Comparative Bars Grid Rows */}
       <div className="bench-card-bars-stack">
-        {rankedModels.map((model, idx) => {
+        {rankedModels.map((model) => {
           const scoreObj = model.benchmarks[benchmark.id];
           const hasScore = Boolean(scoreObj);
           const scoreVal = scoreObj?.score ?? 0;
 
           // Normalized width: ELO (1000-1500 dynamic span) vs Percentage (0-100)
           const fillPercent = isElo
-            ? Math.min(100, Math.max(12, Math.round(((scoreVal - 1000) / 500) * 100)))
+            ? Math.min(100, (scoreVal / 2000) * 100)
             : scoreVal;
 
-          const isLeader = hasScore && idx === 0 && reportedModels.length > 0;
+          const rank = hasScore ? reportedModels.findIndex(m => m.benchmarks[benchmark.id].score === scoreVal) + 1 : null;
+          const isLeader = rank === 1 && reportedModels.length > 1;
           const isOfficial = scoreObj?.evaluationType === 'Official Report';
 
           return (
@@ -144,7 +143,7 @@ export function BenchmarkGridCard({ benchmark, selectedModels }: BenchmarkGridCa
               {/* Rank & Identity */}
               <div className="bench-bar-identity">
                 <span className={`bench-bar-rank ${isLeader ? 'is-rank-first' : ''}`}>
-                  {idx + 1}
+                  {reportedModels.length > 1 && rank ? rank : '—'}
                 </span>
                 <span
                   className={`model-color-dot fill-${model.developerColor}`}

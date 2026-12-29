@@ -122,7 +122,7 @@ async function main() {
     await open(page, "/saved");
     await continueAsGuest(page);
     const savedHeading = await page.$eval("h1", (heading) => heading.textContent?.trim() ?? "");
-    record("B04", "Saved route renders its page heading", savedHeading === "Saved Research Dossier", savedHeading);
+    record("B04", "Saved route renders its page heading", savedHeading === "Saved stories", savedHeading);
 
     await open(page, "/about");
     await continueAsGuest(page);

@@ -16,7 +16,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { useAuth, startAuth } from '@/lib/auth/store';
+import { useAuth, startAuth, resendConfirmation } from '@/lib/auth/store';
 import { NeubenchLogo } from '@/components/neubench-logo';
 import { NeubenchSpinner } from '@/components/loading';
 
@@ -40,7 +40,7 @@ const COPY: Record<AuthMode, {
   },
   signup: {
     title: 'Create an account',
-    subtitle: 'Sync your reading list, vote on top AI breakthroughs, and track models.',
+    subtitle: 'Confirm your email to sync saved stories and feed preferences across devices.',
     cta: 'Create Account',
     switchTo: 'signin',
     switchLabel: 'Already have an account?',
@@ -125,6 +125,20 @@ export function AuthCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState('');
+  const [remaining, setRemaining] = useState(0);
+  useEffect(() => {
+    if (!remaining) return;
+    const timer = setTimeout(() => setRemaining(n => Math.max(0, n - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [remaining]);
+
+  useEffect(() => {
+    if (isModal || new URLSearchParams(window.location.search).get('error') !== 'expired') return;
+    const timer = setTimeout(() => setError('This link expired or was opened in another browser. Request a new link below.'), 0);
+    return () => clearTimeout(timer);
+  }, [isModal]);
+
   const [resetSent, setResetSent] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
 
@@ -135,6 +149,7 @@ export function AuthCard({
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
+    setConfirmation('');
     setError(null);
     setNotice(null);
     setResetSent(false);
@@ -172,11 +187,13 @@ export function AuthCard({
       return;
     }
 
-    if (mode === 'signup' || mode === 'signin') {
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters long.');
-        return;
-      }
+    if (mode === 'signup' && (password.length < 8 || password.length > 72)) {
+      setError('Use a password of 8 to 72 characters.');
+      return;
+    }
+    if (mode === 'signin' && !password) {
+      setError('Enter your password.');
+      return;
     }
 
     setBusy(true);
@@ -185,14 +202,10 @@ export function AuthCard({
         await signIn(trimmedEmail, password);
         handleFinish();
       } else if (mode === 'signup') {
-        const result = await signUp(trimmedEmail, password, fullName.trim());
-        if (result.autoSignedIn) {
-          handleFinish();
-        } else {
-          setMode('signin');
-          setPassword('');
-          setNotice('Account created successfully! Please sign in with your credentials.');
-        }
+        await signUp(trimmedEmail, password, fullName.trim());
+        setPassword('');
+        setConfirmation(trimmedEmail);
+        setRemaining(60);
       } else if (mode === 'forgot') {
         await resetPassword(trimmedEmail);
         setResetSent(true);
@@ -201,11 +214,56 @@ export function AuthCard({
         setNotice('Sign-in link sent! Please check your email inbox.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+      if (err instanceof Error && err.message === 'Confirm your email before signing in.') {
+        setPassword('');
+        setConfirmation(trimmedEmail);
+      } else {
+        setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+      }
     } finally {
       setBusy(false);
     }
   };
+
+  const resend = async () => {
+    if (busy || remaining > 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await resendConfirmation(confirmation);
+      setRemaining(60);
+      setNotice('Check your inbox for the latest confirmation link.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (confirmation) {
+    return (
+      <section className="auth-sent" aria-live="polite">
+        <MailCheck size={24} aria-hidden="true" />
+        <h2 id="auth-dialog-title" className="auth-title">Check your inbox</h2>
+        <p className="auth-sent-text">
+          If <strong>{confirmation}</strong> needs verification, open the newest confirmation link in this browser.
+          Already verified? Sign in below.
+        </p>
+        <p className="auth-sent-text">You can keep reading. Saves and feed preferences stay on this device until you sign in.</p>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        {notice && <p className="auth-notice">{notice}</p>}
+        <button type="button" className="auth-submit" onClick={() => onClose ? onClose() : router.replace('/latest')}>
+          Continue reading
+        </button>
+        <button type="button" className="auth-link" disabled={busy || remaining > 0} onClick={resend}>
+          {remaining ? 'Resend in ' + remaining + 's' : 'Resend confirmation email'}
+        </button>
+        <button type="button" className="auth-link" onClick={() => switchMode('signin')}>Back to sign in</button>
+        <button type="button" className="auth-link" onClick={() => switchMode('signup')}>Change email</button>
+      </section>
+    );
+  }
 
   const copy = COPY[mode];
 
@@ -369,11 +427,12 @@ export function AuthCard({
                     id="auth-password"
                     type={showPassword ? 'text' : 'password'}
                     className="auth-input auth-password-input"
-                    placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter password'}
+                    placeholder={mode === 'signup' ? '8 to 72 characters' : 'Enter password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                    minLength={6}
+                    minLength={mode === 'signup' ? 8 : undefined}
+                    maxLength={mode === 'signup' ? 72 : undefined}
                     required
                     disabled={busy}
                   />
@@ -419,6 +478,20 @@ export function AuthCard({
             </button>
           </form>
         </>
+      )}
+
+      {mode === 'signin' && (
+        <button type="button" className="auth-link" disabled={busy} onClick={() => {
+          if (!emailRef.current?.checkValidity() || !email.trim()) {
+            setError('Enter your email address first.');
+            emailRef.current?.focus();
+            return;
+          }
+          setError(null);
+          setNotice(null);
+          setPassword('');
+          setConfirmation(email.trim());
+        }}>Need another confirmation link?</button>
       )}
 
       {/* Switch helpers & Magic link */}

@@ -1,11 +1,11 @@
-import { llmProviders, type LlmProvider } from '@/lib/env';
+import { llmProviders, type LlmProvider } from '../env.ts';
 
 /**
  * Thin client for one or more OpenAI-compatible chat APIs (Google AI Studio /
  * Gemini, OpenRouter, Groq, OpenCode Zen, ...).
  *
  * Used by the ingest job's summarize pass to turn an extracted article into a
- * reader-facing deck, key points, and a short brief. Providers are tried in
+ * short reader-facing overview. Providers are tried in
  * order (primary, then any configured fallbacks), so a throttled or unavailable
  * primary transparently fails over. It is strictly optional: with no API key
  * configured the pass falls back to the extractive summarizer, so the site never

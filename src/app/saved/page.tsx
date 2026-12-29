@@ -3,15 +3,15 @@ import { SiteHeader } from "@/app/site-header";
 import { SavedStoriesView } from "@/components/saved-stories-view";
 
 export const metadata: Metadata = {
-  title: "Saved Intelligence Dossier — NeuBench",
+  title: "Saved stories",
   description:
-    "Your curated collection of bookmarked AI dispatches, research breakthroughs, and model announcements.",
+    "Find and revisit the AI news and research you saved.",
   alternates: {
     canonical: "/saved",
   },
   openGraph: {
-    title: "Saved Intelligence Dossier — NeuBench",
-    description: "Your personal intelligence dossier, synced across devices.",
+    title: "Saved stories",
+    description: "Find and revisit the AI news and research you saved.",
     type: "website",
   },
 };

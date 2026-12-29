@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { ModelFinder } from './benchmarks/model-finder';
 import {
   ArrowLeft,
   Sparkles,
@@ -60,10 +61,7 @@ const topIds = (
 ) => {
   const pool = predicate ? SCORED_MODELS.filter(predicate) : SCORED_MODELS;
   const ranked = rankedBy(benchmarkId, pool).slice(0, count).map((m) => m.id);
-  if (ranked.length > 0) return ranked;
-  const fallback = rankedBy('aa-intelligence', pool).slice(0, count).map((m) => m.id);
-  if (fallback.length > 0) return fallback;
-  return pool.slice(0, count).map((m) => m.id);
+  return ranked;
 };
 
 const COMPARISON_PRESETS = [
@@ -82,15 +80,10 @@ const COMPARISON_PRESETS = [
   {
     id: 'coding',
     label: '💻 Coding Champions',
-    desc: 'Top software-engineering index scores',
-    modelIds: topIds('aa-coding'),
+    desc: 'Highest SWE-bench Pro scores',
+    modelIds: topIds('swe-bench-pro'),
   },
-  {
-    id: 'fast-cheap',
-    label: '⚡ Fast & Low Cost',
-    desc: 'Efficient models with strong intelligence scores',
-    modelIds: topIds('aa-intelligence', 4, (m) => m.specs.capabilities.includes('Efficient')),
-  },
+
 ];
 
 const CATEGORY_ORDER: BenchmarkCategory[] = [
@@ -102,7 +95,7 @@ const CATEGORY_ORDER: BenchmarkCategory[] = [
   'Human Preference',
 ];
 
-const ALL_BENCHMARKS = Object.values(BENCHMARK_DEFINITIONS);
+const ALL_BENCHMARKS = Object.values(BENCHMARK_DEFINITIONS).filter(test => SCORED_MODELS.some(m => m.benchmarks[test.id]));
 
 const DEVELOPER_COUNTS = SCORED_MODELS.reduce<Record<string, number>>((acc, m) => {
   acc[m.developer] = (acc[m.developer] ?? 0) + 1;
@@ -282,6 +275,7 @@ export function ModelBenchmarksComparator({
   };
 
   const applyPreset = (modelIds: string[]) => {
+    setSelectedBenchmarkIds(ALL_BENCHMARKS.map(b => b.id));
     setSelectedModelIds(modelIds);
   };
 
@@ -378,7 +372,7 @@ export function ModelBenchmarksComparator({
           Frontier Model Benchmarks & <span className="bench-custom-title-gradient">Capability Radar.</span>
         </h1>
         <p className="bench-custom-lede">
-          Side-by-side empirical performance across {SCORED_MODELS.length}+ frontier reasoning, coding, and open-weights models. Benchmarked against standardized academic and autonomous harnesses — with verified context windows and token economics.
+          Compare {SCORED_MODELS.length} models with published results. Check individual test scores, context windows and API prices.
         </p>
 
         {/* Telemetry Test Suite Badges */}
@@ -389,7 +383,7 @@ export function ModelBenchmarksComparator({
           </span>
           <span className="bench-custom-tag">
             <span className="bench-tag-bullet bullet-code" />
-            SWE-bench Verified
+            SWE-bench Pro
           </span>
           <span className="bench-custom-tag">
             <span className="bench-tag-bullet bullet-reason" />
@@ -397,11 +391,11 @@ export function ModelBenchmarksComparator({
           </span>
           <span className="bench-custom-tag">
             <span className="bench-tag-bullet bullet-math" />
-            AIME 2024
+            FrontierMath
           </span>
           <span className="bench-custom-tag">
             <span className="bench-tag-bullet bullet-livecode" />
-            LiveCodeBench
+            ARC-AGI-2
           </span>
           <span className="bench-custom-tag">
             <span className="bench-tag-bullet bullet-pricing" />
@@ -409,6 +403,12 @@ export function ModelBenchmarksComparator({
           </span>
         </div>
       </header>
+
+      <ModelFinder selected={selectedModelIds} tests={selectedBenchmarkIds} compare={(ids, tests) => {
+        setSelectedModelIds(ids);
+        setSelectedBenchmarkIds(tests);
+        handleViewChange('grid');
+      }} />
 
       {/* ── 03. Unified Comparison Controls (Models & Benchmarks) ── */}
       <section
@@ -982,7 +982,7 @@ export function ModelBenchmarksComparator({
           <CatalogueFreshness audit={freshness} />
 
           <a href="/api/benchmarks" target="_blank" rel="noreferrer" className="audit-api-btn">
-            <span>Verified JSON Telemetry</span>
+            <span>Benchmark data (JSON)</span>
             <ExternalLink size={11} />
           </a>
         </div>

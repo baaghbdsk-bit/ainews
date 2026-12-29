@@ -132,10 +132,6 @@ export function analyzeComparison(modelA: AIModelRecord, modelB: AIModelRecord):
     if (priceA < priceB) cheaperInputModel = 'A';
     else if (priceB < priceA) cheaperInputModel = 'B';
     else cheaperInputModel = 'same';
-  } else if (modelA.specs.isOpenWeights && !modelB.specs.isOpenWeights) {
-    cheaperInputModel = 'A';
-  } else if (!modelA.specs.isOpenWeights && modelB.specs.isOpenWeights) {
-    cheaperInputModel = 'B';
   }
 
   // Context window comparison
@@ -170,13 +166,15 @@ export function analyzeComparison(modelA: AIModelRecord, modelB: AIModelRecord):
           : `Both models feature equivalent context windows of ${modelA.specs.displayContext} (${modelA.specs.contextWindowTokens.toLocaleString()} tokens).`,
     },
     {
-      question: `Which model is more cost-effective: ${modelA.name} or ${modelB.name}?`,
+      question: `Which model has cheaper input tokens, ${modelA.name} or ${modelB.name}?`,
       answer:
         cheaperInputModel === 'A'
-          ? `${modelA.name} is more cost-effective. Input tokens cost $${modelA.pricing.inputPerMillion}/M tokens vs $${modelB.pricing.inputPerMillion}/M tokens for ${modelB.name}.`
+          ? `${modelA.name} has the lower input rate. Input tokens cost $${modelA.pricing.inputPerMillion}/M tokens vs $${modelB.pricing.inputPerMillion}/M tokens for ${modelB.name}.`
           : cheaperInputModel === 'B'
-          ? `${modelB.name} is more economical. Input tokens cost $${modelB.pricing.inputPerMillion}/M tokens compared to $${modelA.pricing.inputPerMillion}/M tokens for ${modelA.name}.`
-          : `Both models have comparable pricing structures or open weight deployment options.`,
+          ? `${modelB.name} has the lower input rate. Input tokens cost $${modelB.pricing.inputPerMillion}/M tokens compared to $${modelA.pricing.inputPerMillion}/M tokens for ${modelA.name}.`
+          : cheaperInputModel === 'same'
+          ? 'Both models have the same listed input rate.'
+          : 'One or both input rates are unavailable.',
     },
     {
       question: `Are ${modelA.name} or ${modelB.name} open weights?`,

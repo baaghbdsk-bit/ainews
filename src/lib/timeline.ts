@@ -1,3 +1,5 @@
+import { readyForHighlights } from './overview';
+import { slugBatches } from './saved-library';
 import {
   getPublishedStories,
   getPublishedStoriesBySlugs,
@@ -250,13 +252,16 @@ export async function getMergedTimeline(): Promise<TimelineStoryDisplay[]> {
 }
 
 export async function getTimelineStoriesBySlugs(slugs: string[]): Promise<TimelineStoryDisplay[]> {
-  const requestedSlugs = [...new Set(slugs)].slice(0, 500);
+  const requestedSlugs = [...new Set(slugs)];
   if (requestedSlugs.length === 0) return [];
 
-  const [publishedStories, upvoteCounts] = await Promise.all([
-    getPublishedStoriesBySlugs(requestedSlugs),
-    getUpvoteCounts(requestedSlugs),
-  ]);
+  const publishedStories: Story[] = [];
+  const upvoteCounts: Record<string, number> = {};
+  for (const batch of slugBatches(requestedSlugs)) {
+    const [rows, counts] = await Promise.all([getPublishedStoriesBySlugs(batch), getUpvoteCounts(batch)]);
+    publishedStories.push(...rows);
+    Object.assign(upvoteCounts, counts);
+  }
   const storiesBySlug = new Map(publishedStories.map((story) => [story.slug, story]));
 
   for (const seedStory of seedStories) {
@@ -314,8 +319,7 @@ export async function getStoriesForDate(
       return { stories: fullCached.data, total: fullCached.data.length, mode: 'all' };
     }
     const deduped = deduplicateStories(fullCached.data);
-    const ranked = selectDigestHighlights(deduped, 5);
-    const top5 = ranked.length > 0 ? ranked : deduped.slice(0, 5);
+    const top5 = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
     return { stories: top5, total: fullCached.data.length, mode: 'highlights' };
   }
 
@@ -326,10 +330,10 @@ export async function getStoriesForDate(
       return hlCached.data;
     }
 
-    // Fast count query (0 row payloads) + fetch only 12 rows (instead of 300+)
+    // Search the same candidate window as the full feed before excluding thin updates.
     const [dbCount, dbRows, upvoteCounts] = await Promise.all([
       getPublishedStoriesCountForDate(dateStr),
-      getPublishedStoriesForDate(dateStr, 12),
+      getPublishedStoriesForDate(dateStr, 60),
       getUpvoteCounts().catch((): Record<string, number> => ({})),
     ]);
 
@@ -357,8 +361,7 @@ export async function getStoriesForDate(
     if (unique.length > totalCount) totalCount = unique.length;
 
     const deduped = deduplicateStories(unique);
-    const ranked = selectDigestHighlights(deduped, 5);
-    const top5 = ranked.length > 0 ? ranked : deduped.slice(0, 5);
+    const top5 = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
 
     const result: DateStoriesResult = {
       stories: top5,
@@ -400,8 +403,7 @@ export async function getStoriesForDate(
   dateStoriesCache.set(dateStr, { data: dedupedUnique, timestamp: now });
 
   // Pre-warm highlights cache from this complete set
-  const ranked = selectDigestHighlights(dedupedUnique, 5);
-  const top5 = ranked.length > 0 ? ranked : dedupedUnique.slice(0, 5);
+  const top5 = selectDigestHighlights(dedupedUnique.filter(readyForHighlights), 5);
   dateHighlightsCache.set(dateStr, {
     data: { stories: top5, total: dedupedUnique.length, mode: 'highlights' },
     timestamp: now,

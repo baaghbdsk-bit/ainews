@@ -6,10 +6,12 @@ import type { TimelineStoryDisplay } from '@/lib/timeline';
 import { AccountButton } from '@/components/auth/account-button';
 import { BookmarkButton, ShareButton, UpvoteButton } from '@/components/story-actions';
 import { useVoteMirror } from '@/components/story-actions/vote-store';
-import { useAuth } from '@/lib/auth/store';
+import { useAuth, refreshPreferences, whenAuthSettled } from '@/lib/auth/store';
+import { readPreferences } from '@/lib/auth/preferences';
 import { createClient } from '@/lib/supabase/client';
 import { scoreDigestStory, selectDigestHighlights } from '@/lib/digest-priority';
 import { deduplicateStories } from '@/lib/story-dedup';
+import { readyForFeed, readyForHighlights, resolveCardSummary } from '@/lib/overview';
 import { extractCompany } from '@/lib/story-company';
 import { colorForTopic } from '@/lib/story-colors';
 import { NeubenchSpinner } from '@/components/loading';
@@ -17,9 +19,6 @@ import { FilterSelect, type FilterOption } from '@/components/filter-select';
 import {
   cleanTitleEditorial,
   detectRealEntityEditorial,
-  extractImpactChips,
-  generateFiveSecondDayPoints,
-  generateFiveToEightLineOverviewEditorial,
 } from '@/lib/editorial-overview';
 import {
   ChevronLeft,
@@ -254,43 +253,6 @@ export function cleanTitleOnly(rawTitle: string): string {
 
 export const cleanStoryTitle = cleanTitleOnly;
 
-/**
- * Clean executive summary without repeated publisher phrases or trailing domains
- */
-export function cleanSummaryText(text?: string | null): string {
-  if (!text) return '';
-  let summary = text
-    .replace(/(?:Reported|Covered)\s+by\s+[^.\n]*?(?:on\s+[A-Za-z]+\s+\d+,\s+\d+)?\.?/gi, '')
-    .replace(/\s*[—–-]\s*announced\s+via\s+[^.\n]*\.?/gi, '')
-    .replace(/\b(?:according to|reported by|via)\s+(?:MarkTechPost|Semafor|TechCrunch|Reuters|Bloomberg|The Verge|VentureBeat|Wired|Ars Technica|CNBC|Forbes|Google News|AiThority|Inshorts|24\/7 Wall St\.?)\b,?\s*/gi, '')
-    .replace(/Google\s+News\s*—\s*AI\s+tag-filtered\s*\([^)]*\)/gi, '')
-    .replace(/AI\s+tag-filtered\s*\([^)]*\)/gi, '')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\s*\[\d{4}\]/g, '');
-
-  // Strip trailing publisher after " - ", " – ", " — ", or " | "
-  summary = summary.replace(/\s*[-–—|]\s*([A-Za-z0-9-]+\.[a-z]{2,}(?:\/\S*)?|[A-Za-z0-9\s&.',’()]+)$/i, (match, p1) => {
-    const trimmed = p1.trim();
-    if (
-      /\.[a-z]{2,}/i.test(trimmed) ||
-      trimmed.length <= 36 ||
-      /news|times|post|herald|journal|tribune|wire|daily|insider|tech|bloomberg|reuters|verge|crunch|forbes|cnbc|wired|gizmodo|zdnet|ars|finance|global|unite|buzz|seeking alpha|stocktwits|aol|rappler|gasgoo|fello ai|oncodaily|invenglobal/i.test(trimmed)
-    ) {
-      return '';
-    }
-    return match;
-  });
-
-  // Strip trailing domain or publisher without hyphen
-  summary = summary.replace(/\s+([a-zA-Z0-9-]+\.(?:com|org|net|hu|ai|io|co|in|tech|app|news|info|me|biz|cc|de|fr|uk))\b/gi, '');
-  summary = summary.replace(/\s+(Unite\.Ai|Fello AI|Tech-Insider\.org|Gasgoo|Oncodaily|BigGo Finance)$/gi, '');
-
-  summary = summary.replace(/^[\s\-–—:.]+|[\s\-–—:.]+$/g, '').trim();
-  summary = summary.replace(/\s{2,}/g, ' ');
-
-  return summary;
-}
-
 export function detectRealEntity(title: string, fallbackCompany?: string): string {
   return detectRealEntityEditorial(title, fallbackCompany);
 }
@@ -300,79 +262,6 @@ export function isUnwantedJunkStory(title: string, summary?: string): boolean {
   if (t.includes('hacking fears') || t.includes('limited cybersecurity data')) return true;
   if (t.includes('trained with limited cybersecurity') || t.includes('cybersecurity data amid hacking')) return true;
   return false;
-}
-
-export function cleanExecutiveText(text: string, title?: string): string {
-  if (!text) return '';
-  let cleaned = text
-    .replace(/(?:Reported|Covered)\s+by\s+(?:Google\s+News|Reuters|TechCrunch|Bloomberg|AP|arXiv|Gasgoo|Rappler|Fello AI)[^.\n]*?(?:on\s+[A-Za-z]+\s+\d+,\s+\d+)?\.?/gi, '')
-    .replace(/Google\s+News\s*—\s*AI\s+tag-filtered\s*\([^)]*\)/gi, '')
-    .replace(/AI\s+tag-filtered\s*\([^)]*\)/gi, '')
-    .replace(/Google\s+News\s*—\s*[A-Za-z0-9\s_-]+/gi, '')
-    .replace(/\b(Rappler|Gasgoo|Fello AI|Stocktwits|Building Indiana Business|Tom's Hardware|Cybersecurity Insiders|Interesting Engineering)\b/gi, '')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\[2026\]/gi, '')
-    .replace(/on\s+[A-Za-z]+\s+\d+,\s+\d+\.?/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-
-  if (title) {
-    const cleanT = cleanTitleOnly(title).trim().toLowerCase();
-    if (cleaned.toLowerCase().startsWith(cleanT)) {
-      cleaned = cleaned.slice(cleanT.length).replace(/^[\s:–—.-]+/, '').trim();
-    }
-  }
-
-  return cleaned;
-}
-
-/**
- * Picks the best real summary for a card while suppressing lines that merely
- * repeat or truncate the story headline.
- */
-export function resolveCardSummary(story: {
-  title: string;
-  summary?: string | null;
-  deck?: string | null;
-  whyItMatters?: string | null;
-  significance?: string | null;
-}): string {
-  const normalizeForCompare = (value: string) =>
-    cleanTitleOnly(value)
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const normTitle = normalizeForCompare(story.title || '');
-  const isDuplicateOfTitle = (text: string) => {
-    const normText = normalizeForCompare(text);
-    if (!normText || normText.length < 16) return true;
-    if (!normTitle) return false;
-    if (normText === normTitle || normTitle.startsWith(normText)) return true;
-    if (normText.startsWith(normTitle) && normText.length <= normTitle.length + 30) return true;
-    return false;
-  };
-
-  const primary = cleanSummaryText(story.deck || story.summary || '');
-  const secondary = cleanSummaryText(story.whyItMatters || story.significance || '');
-
-  if (primary && !isDuplicateOfTitle(primary)) {
-    if (
-      primary.length < 240 &&
-      secondary &&
-      !isDuplicateOfTitle(secondary) &&
-      !normalizeForCompare(primary).includes(normalizeForCompare(secondary).slice(0, 40))
-    ) {
-      return `${primary} ${secondary}`;
-    }
-    return primary;
-  }
-
-  if (secondary && !isDuplicateOfTitle(secondary)) return secondary;
-
-  // Fallback so cards with headline-only RSS rows never render blank.
-  return generateFiveToEightLineOverviewEditorial(story as TimelineStoryDisplay);
 }
 
 export function getTopicSlug(topic?: string): string {
@@ -408,17 +297,6 @@ export function getEntitySlug(entity?: string): string {
   if (e.includes('alibaba') || e.includes('qwen')) return 'alibaba';
   if (e.includes('cohere')) return 'cohere';
   return 'other';
-}
-
-export function generateCleanOverview(s: TimelineStoryDisplay): string {
-  return cleanSummaryText(s.deck || s.summary || '');
-}
-
-/**
- * Returns the story's cleaned real summary/deck for highlights.
- */
-export function generateFiveToEightLineOverview(story: TimelineStoryDisplay): string {
-  return cleanSummaryText(story.deck || story.summary || '');
 }
 
 /**
@@ -491,65 +369,50 @@ export function ExploreTabs({
     setFeedMode(initialMode);
   }
   const [prefsOpen, setPrefsOpen] = useState(true);
+  const [prefsError, setPrefsError] = useState('');
   const [prefsSavedNotice, setPrefsSavedNotice] = useState(false);
   const [keywordInput, setKeywordInput] = useState('');
-  const [followingByUser, setFollowingByUser] = useState<
-    Record<string, { labs: string[]; topics: string[]; keywords: string[]; matchMode: 'all' | 'any' }>
-  >({});
-
-  const activeUserId = isSignedIn && user?.id ? user.id : '';
+  const [draft, setDraft] = useState<{ id: string; value: ReturnType<typeof readPreferences> } | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [storageRevision, setStorageRevision] = useState(0);
+  const activeUserId = clientId;
+  const prefsKey = 'neubench_following_' + clientId;
   const currentFollowing = useMemo(() => {
-    const empty: { labs: string[]; topics: string[]; keywords: string[]; matchMode: 'all' | 'any' } = {
-      labs: [],
-      topics: [],
-      keywords: [],
-      matchMode: 'all',
+    if (draft?.id === clientId) return draft.value;
+    let stored = null;
+    try { if (clientId) stored = localStorage.getItem(prefsKey); } catch { /* Storage is optional. */ }
+    return readPreferences(user?.user_metadata, stored);
+  }, [draft, clientId, prefsKey, user, storageRevision]);
+
+  useEffect(() => {
+    if (feedMode !== 'foryou' || !clientId) return;
+    let active = true;
+    const refresh = () => {
+      if (!isSignedIn) return;
+      void refreshPreferences(clientId).then(() => {
+        if (active) setRefreshFailed(false);
+      }).catch(() => {
+        if (active) setRefreshFailed(true);
+      });
     };
-    if (!activeUserId) return empty;
-    if (followingByUser[activeUserId]) return followingByUser[activeUserId];
-
-    const metaLabs = Array.isArray(user?.user_metadata?.followed_labs)
-      ? (user.user_metadata.followed_labs as string[])
-      : null;
-    const metaTopics = Array.isArray(user?.user_metadata?.followed_topics)
-      ? (user.user_metadata.followed_topics as string[])
-      : null;
-    const metaKeywords = Array.isArray(user?.user_metadata?.followed_keywords)
-      ? (user.user_metadata.followed_keywords as string[])
-      : null;
-    const metaMatchMode: 'all' | 'any' = user?.user_metadata?.followed_match_mode === 'any' ? 'any' : 'all';
-    if (metaLabs || metaTopics || metaKeywords) {
-      return {
-        labs: metaLabs ?? [],
-        topics: metaTopics ?? [],
-        keywords: metaKeywords ?? [],
-        matchMode: metaMatchMode,
-      };
-    }
-
-    if (typeof window === 'undefined') return empty;
-    try {
-      const raw = localStorage.getItem(`neubench_following_${activeUserId}`);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          labs?: string[];
-          topics?: string[];
-          keywords?: string[];
-          matchMode?: 'all' | 'any';
-        };
-        const storedMatchMode: 'all' | 'any' = parsed.matchMode === 'any' ? 'any' : 'all';
-        return {
-          labs: Array.isArray(parsed.labs) ? parsed.labs : [],
-          topics: Array.isArray(parsed.topics) ? parsed.topics : [],
-          keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [],
-          matchMode: storedMatchMode,
-        };
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return empty;
-  }, [activeUserId, followingByUser, user]);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== prefsKey) return;
+      setStorageRevision(n => n + 1);
+      if (!isSignedIn) setDraft(null);
+      else if (!event.newValue) refresh();
+    };
+    refresh();
+    window.addEventListener('online', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      active = false;
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [feedMode, clientId, isSignedIn, prefsKey]);
 
   const followedLabs = currentFollowing.labs;
   const followedTopics = currentFollowing.topics;
@@ -568,24 +431,26 @@ export function ExploreTabs({
     nextKeywords: string[] = followedKeywords,
     nextMatchMode: 'all' | 'any' = forYouMatchMode,
   ) => {
-    if (!activeUserId) return;
+    if (!activeUserId || savingPrefs) return false;
+    setPrefsError('');
+    setPrefsSavedNotice(false);
+    setPrefsOpen(true);
     const payload = {
       labs: nextLabs,
       topics: nextTopics,
       keywords: nextKeywords,
       matchMode: nextMatchMode,
+      pending: isSignedIn,
     };
-    setFollowingByUser((prev) => ({
-      ...prev,
-      [activeUserId]: payload,
-    }));
+    setDraft({ id: activeUserId, value: payload });
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(`neubench_following_${activeUserId}`, JSON.stringify(payload));
+        localStorage.setItem(prefsKey, JSON.stringify(payload));
       } catch {
-        // Ignore storage errors
+        return false;
       }
     }
+    return true;
   };
 
   const syncFollowingToAccount = async (
@@ -594,25 +459,55 @@ export function ExploreTabs({
     keywords: string[],
     matchMode: 'all' | 'any',
   ) => {
-    const supabase = createClient();
-    if (supabase && isSignedIn) {
-      await supabase.auth.updateUser({
+    if (!isSignedIn) return true;
+    try {
+      const supabase = createClient();
+      if (!supabase) return false;
+      await whenAuthSettled();
+      const { data: session } = await supabase.auth.getSession();
+      if (session.session?.user.id !== activeUserId) return false;
+      const { error, data } = await supabase.auth.updateUser({
         data: {
           followed_labs: labs,
           followed_topics: topics,
           followed_keywords: keywords,
           followed_match_mode: matchMode,
         },
-      }).catch(() => undefined);
+      });
+      return !error && data.user?.id === activeUserId;
+    } catch {
+      return false;
     }
   };
 
   const savePreferencesToAccount = async () => {
-    persistFollowing(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
+    setPrefsError('');
+    const persisted = persistFollowing(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
+    if (!persisted && !isSignedIn) {
+      setPrefsError('Device storage is unavailable. Your choices will last only until you reload.');
+      return;
+    }
+    setSavingPrefs(true);
+    const synced = await syncFollowingToAccount(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
+    setSavingPrefs(false);
+    if (!synced) {
+      setPrefsError('Could not sync preferences. Please try again.');
+      return;
+    }
+    if (isSignedIn) {
+      try {
+        const submitted = JSON.stringify({
+          labs: followedLabs, topics: followedTopics, keywords: followedKeywords,
+          matchMode: forYouMatchMode, pending: true,
+        });
+        if (localStorage.getItem(prefsKey) === submitted) localStorage.removeItem(prefsKey);
+      } catch { /* The account save succeeded even if the cache is unavailable. */ }
+    }
+    setRefreshFailed(false);
+    setDraft(null);
     setPrefsOpen(false);
     setPrefsSavedNotice(true);
     setTimeout(() => setPrefsSavedNotice(false), 2500);
-    await syncFollowingToAccount(followedLabs, followedTopics, followedKeywords, forYouMatchMode);
   };
 
   const toggleFollowLab = (lab: string) => {
@@ -636,7 +531,11 @@ export function ExploreTabs({
       setKeywordInput('');
       return;
     }
-    const next = [...followedKeywords, clean].slice(0, 8);
+    if (followedKeywords.length >= 8) {
+      setPrefsOpen(true);
+      return;
+    }
+    const next = [...followedKeywords, clean];
     persistFollowing(followedLabs, followedTopics, next, forYouMatchMode);
     setKeywordInput('');
   };
@@ -648,13 +547,11 @@ export function ExploreTabs({
 
   const setForYouMatchMode = (nextMode: 'all' | 'any') => {
     persistFollowing(followedLabs, followedTopics, followedKeywords, nextMode);
-    void syncFollowingToAccount(followedLabs, followedTopics, followedKeywords, nextMode);
   };
 
   const clearForYouPreferences = () => {
     persistFollowing([], [], [], 'all');
     setKeywordInput('');
-    void syncFollowingToAccount([], [], [], 'all');
   };
 
   const matchesForYou = useMemo(() => {
@@ -715,9 +612,9 @@ export function ExploreTabs({
     });
     if (todayStories.length > 0) {
       const deduped = deduplicateStories(todayStories);
-      const ranked = selectDigestHighlights(deduped, 5);
+      const ranked = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
       map[todayKey] = {
-        stories: ranked.length > 0 ? ranked : deduped.slice(0, 5),
+        stories: ranked,
         total: todayStories.length,
       };
     }
@@ -1016,8 +913,8 @@ export function ExploreTabs({
             const direct = await fetchDirectFromSupabase(selectedDateKey, 20);
             if (direct.length > 0) {
               const deduped = deduplicateStories(direct);
-              const ranked = selectDigestHighlights(deduped, 5);
-              fetched = ranked.length > 0 ? ranked : deduped.slice(0, 5);
+              const ranked = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
+              fetched = ranked;
               total = direct.length;
             } else {
               total = 0;
@@ -1035,10 +932,10 @@ export function ExploreTabs({
           finishLoading();
           if (direct.length > 0) {
             const deduped = deduplicateStories(direct);
-            const ranked = selectDigestHighlights(deduped, 5);
+            const ranked = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
             setDateHighlightsCache((prev) => ({
               ...prev,
-              [selectedDateKey]: { stories: ranked.length > 0 ? ranked : deduped.slice(0, 5), total: direct.length },
+              [selectedDateKey]: { stories: ranked, total: direct.length },
             }));
           } else {
             setDateHighlightsCache((prev) => ({
@@ -1207,6 +1104,7 @@ export function ExploreTabs({
       if (feedMode === 'foryou') {
         continuous = continuous.filter(matchesForYou);
       }
+      continuous = continuous.filter(readyForFeed);
       const dedupedStream = continuous.length > 0 ? deduplicateStories(continuous) : [];
       dedupedStream.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       return {
@@ -1239,10 +1137,10 @@ export function ExploreTabs({
     let highlights: TimelineStoryDisplay[] = [];
     if (dateHighlightsCache[selectedDateKey]?.stories?.length > 0) {
       const hlList = applyFilters(dateHighlightsCache[selectedDateKey].stories);
-      highlights = hlList.slice(0, 5);
+      highlights = hlList.filter(readyForHighlights).slice(0, 5);
     } else if (dedupedDayStories.length > 0) {
-      const digestRanked = selectDigestHighlights(dedupedDayStories, 5);
-      highlights = digestRanked.length > 0 ? digestRanked : dedupedDayStories.slice(0, 5);
+      const digestRanked = selectDigestHighlights(dedupedDayStories.filter(readyForHighlights), 5);
+      highlights = digestRanked;
     }
 
     return {
@@ -1311,10 +1209,6 @@ export function ExploreTabs({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [feedMode, allDayStories.length, visibleAllFeedCount, streamHasMore, loadMoreStream]);
-
-  const fiveSecondPoints = useMemo(() => {
-    return generateFiveSecondDayPoints(highlightStories);
-  }, [highlightStories]);
 
   // Steppers that cleanly cross month and year boundaries
   const handlePrevDay = () => {
@@ -1441,7 +1335,7 @@ export function ExploreTabs({
     }
 
     return list
-      .slice()
+      .filter(readyForFeed)
       .sort((a, b) => {
         const aVotes = (a.upvoteCount ?? 0) + (localVoteSlugs.has(a.slug) ? 1 : 0);
         const bVotes = (b.upvoteCount ?? 0) + (localVoteSlugs.has(b.slug) ? 1 : 0);
@@ -1731,7 +1625,7 @@ export function ExploreTabs({
                   <div className="ex-week-range-control">
                     <BookmarkCheck size={14} className="ex-week-range-icon" aria-hidden="true" />
                     <span className="ex-week-range-label">For You</span>
-                    {isSignedIn && (
+                    {authStatus !== 'loading' && (
                       <>
                         <span className="ex-week-range-divider" aria-hidden="true" />
                         <button
@@ -2059,9 +1953,11 @@ export function ExploreTabs({
           </div>
         )}
 
-        {view === 'latest' && feedMode === 'foryou' && isSignedIn && (
+        {view === 'latest' && feedMode === 'foryou' && authStatus !== 'loading' && (
           prefsOpen ? (
-            <div className="ex-following-bar" aria-label="Personalize your feed">
+            <div className="ex-following-bar" aria-label="Personalize your feed" aria-busy={savingPrefs}>
+              {isSignedIn && refreshFailed && <span role="status">Couldn’t refresh your account. Showing the last available preferences.</span>}
+              {currentFollowing.pending && !prefsError && !savingPrefs && <span role="status">Unsynced changes. Save to use these preferences on your other devices.</span>}
               <div className="ex-following-row">
                 <span className="ex-following-label">Labs:</span>
                 {FOLLOW_LABS.map((lab) => {
@@ -2129,10 +2025,11 @@ export function ExploreTabs({
                       type="button"
                       className="ex-following-edit-btn"
                       onClick={addFollowKeyword}
-                      disabled={!keywordInput.trim()}
+                      disabled={!keywordInput.trim() || followedKeywords.length >= 8 || savingPrefs}
                     >
                       + Add
                     </button>
+                    {followedKeywords.length >= 8 && <span role="status">Remove keywords to get below eight before adding more.</span>}
                   </div>
                 </div>
                 <div className="ex-following-actions">
@@ -2146,6 +2043,8 @@ export function ExploreTabs({
                       Match: {forYouMatchMode === 'all' ? 'Strict (AND)' : 'Broad (OR)'}
                     </button>
                   )}
+                  {prefsError && <span role="alert">{prefsError}</span>}
+                  {!isSignedIn && <button type="button" className="ex-following-edit-btn" onClick={openAuth}>Sign in to sync</button>}
                   <span className="ex-following-count">
                     {allDayStories.length} {allDayStories.length === 1 ? 'match' : 'matches'}
                   </span>
@@ -2153,9 +2052,10 @@ export function ExploreTabs({
                     type="button"
                     className="ex-btn-primary"
                     style={{ padding: '6px 14px', fontSize: '0.78rem' }}
+                    disabled={savingPrefs}
                     onClick={() => void savePreferencesToAccount()}
                   >
-                    Save Preferences
+                    {savingPrefs ? 'Saving…' : prefsError ? 'Retry save' : isSignedIn ? 'Save preferences' : 'Save on this device'}
                   </button>
                 </div>
               </div>
@@ -2192,7 +2092,8 @@ export function ExploreTabs({
                 )}
               </div>
               <div className="ex-following-actions">
-                {prefsSavedNotice && <span className="ex-following-saved">Saved ✓</span>}
+                {currentFollowing.pending && <span role="status">Unsynced changes</span>}
+                {prefsSavedNotice && <span role="status" className="ex-following-saved">{isSignedIn ? "Saved" : "Saved on this device"}</span>}
                 <button
                   type="button"
                   className="ex-following-edit-btn"
@@ -2223,14 +2124,14 @@ export function ExploreTabs({
                   {hasActiveFilters
                     ? 'No dispatches match your filters'
                     : isToday
-                      ? 'No dispatches yet today'
+                      ? 'No full overviews yet today'
                       : `No dispatches for ${selectedMonth} ${selectedDay}, ${selectedYear}`}
                 </h3>
                 <p>
                   {hasActiveFilters
                     ? 'Try another date or clear the company, topic, or search filters.'
                     : isToday
-                      ? 'New stories will appear here as they are published.'
+                      ? 'Check All Feed for shorter updates while we gather more details.'
                       : 'Try another date or return to today’s feed.'}
                 </p>
                 <div className="ex-empty-actions">
@@ -2257,24 +2158,19 @@ export function ExploreTabs({
             ) : (
               <>
                 {feedMode === 'highlight' ? (
-                  /* ========================================================
-                     HIGHLIGHT MODE: 30-Second Executive Summary (Top 5)
-                     With 5-Second Macro Narrative on Top
-                     ======================================================== */
                   <div className="ex-highlight-view">
                     {/* 1. Header Banner */}
                     <div className="ex-highlight-view-header">
                       <div className="ex-highlight-header-left">
                         <div className="ex-bluf-badge">
                           <Zap size={13} className="ex-bluf-zap-icon" />
-                          <span>2-Minute Executive Summary</span>
+                          <span>Daily briefing</span>
                         </div>
                         <h2 className="ex-highlight-view-title">
-                          Top 5 AI Movements — {isToday ? 'Today' : `${selectedMonth} ${selectedDay}, ${selectedYear}`}
+                          AI highlights for {isToday ? 'Today' : `${selectedMonth} ${selectedDay}, ${selectedYear}`}
                         </h2>
                       </div>
                       <div className="ex-highlight-header-right">
-                        <span className="ex-bluf-timing-tag">⚡ 2-Min Read • Zero Fluff</span>
                         {totalFeedCount > 0 && (
                           <button
                             type="button"
@@ -2288,43 +2184,17 @@ export function ExploreTabs({
                       </div>
                     </div>
 
-                    {/* 2. Today's AI Moment • 5-Second Overview Box (Scannable Points) */}
-                    <div className="ex-bluf-5sec-callout">
-                      <div className="ex-bluf-5sec-header">
-                        <div className="ex-bluf-5sec-kicker">
-                          <Zap size={12} className="ex-bluf-5sec-icon" />
-                          <span>Today&apos;s AI Moment • 5-Second Overview</span>
-                        </div>
-                        <span className="ex-bluf-5sec-sub">Scannable Executive Takeaways</span>
-                      </div>
-
-                      <ul className="ex-bluf-5sec-points">
-                        {fiveSecondPoints.map((pt, pIdx) => (
-                          <li key={pIdx} className="ex-bluf-5sec-point-item">
-                            <span className="ex-5sec-bullet-dot" aria-hidden="true" />
-                            <div className="ex-5sec-point-content">
-                              <strong className="ex-5sec-point-label">{pt.label}:</strong>{' '}
-                              <span className="ex-5sec-point-text">{pt.text}</span>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    {/* 3. Top 5 AI Moments: Individual Numbered Panels */}
                     {(() => {
                       const topFive = highlightStories.slice(0, 5);
                       if (topFive.length === 0) return null;
 
                       return (
-                        <div className="ex-highlight-panels-list" aria-label="Top 5 Highlights">
+                        <div className="ex-highlight-panels-list" aria-label="AI highlights">
                           {topFive.map((story, idx) => {
                             const cleanTitle = cleanTitleEditorial(story.title);
                             const entity = detectRealEntityEditorial(story.title, story.company);
                             const topic = story.topic || 'Products';
                             const summary = resolveCardSummary(story);
-                            const keyPoints = (story.keyPoints ?? []).filter(Boolean).slice(0, 3);
-                            const chips = extractImpactChips(story);
                             const isLast = idx === topFive.length - 1;
 
                             return (
@@ -2347,11 +2217,6 @@ export function ExploreTabs({
                                         {entity}
                                       </span>
                                     )}
-                                    {chips.slice(0, 2).map((chip, cIdx) => (
-                                      <span key={cIdx} className={`ex-impact-chip ex-impact-chip--${chip.tone}`}>
-                                        {chip.label}
-                                      </span>
-                                    ))}
                                     <span className="ex-panel-date">
                                       {story.date || `${selectedMonth} ${selectedDay}, ${selectedYear}`}
                                     </span>
@@ -2362,14 +2227,6 @@ export function ExploreTabs({
                                   </h3>
 
                                   {summary && <p className="ex-panel-summary">{summary}</p>}
-                                  {keyPoints.length > 0 && (
-                                    <ul className="ex-panel-keypoints">
-                                      {keyPoints.map((pt, pIdx) => (
-                                        <li key={pIdx}>{pt}</li>
-                                      ))}
-                                    </ul>
-                                  )}
-
                                     <div className="ex-panel-footer">
                                       <div className="ex-panel-footer-links">
                                         {story.sourceUrl && (
@@ -2424,20 +2281,7 @@ export function ExploreTabs({
                      ALL FEED / FOR YOU MODE: Continuous Chronological Stream
                      ======================================================== */
                   <div className="ex-allfeed-view">
-                    {feedMode === 'foryou' && !isSignedIn ? (
-                      <div className="ex-empty" style={{ margin: '40px auto' }}>
-                        <BookmarkCheck size={36} style={{ opacity: 0.6, color: 'var(--accent)', marginBottom: 14 }} />
-                        <h3>Personalize your For You feed</h3>
-                        <p>
-                          Sign in to follow your favorite AI labs and topics, and save your preferences across devices.
-                        </p>
-                        <div className="ex-empty-actions">
-                          <button type="button" className="ex-btn-primary" onClick={openAuth}>
-                            Sign in to Personalize
-                          </button>
-                        </div>
-                      </div>
-                    ) : allDayStories.length === 0 ? (
+                    {allDayStories.length === 0 ? (
                       <div className="ex-empty" style={{ margin: '40px auto' }}>
                         <Sparkles size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
                         <h3>
@@ -2513,7 +2357,7 @@ export function ExploreTabs({
 
                               <div className="ex-timeline-panels-list" aria-label="All Dispatches Timeline">
                                 {pagedAllDayStories.map((story, idx) => {
-                                  const cleanTitle = cleanTitleOnly(story.title);
+                                  const cleanTitle = cleanTitleEditorial(story.title);
                                   const entity = detectRealEntityEditorial(story.title, story.company);
                                   const cleanSummary = resolveCardSummary(story);
                                   const isLast = idx === pagedAllDayStories.length - 1;
@@ -2680,7 +2524,7 @@ export function ExploreTabs({
 
             <div className="ex-timeline-panels-list" aria-label="Trending AI Dispatches">
               {trendingStories.map((story, idx) => {
-                const cleanTitle = cleanTitleOnly(story.title);
+                const cleanTitle = cleanTitleEditorial(story.title);
                 const entity = detectRealEntityEditorial(story.title, story.company);
                 const cleanSummary = resolveCardSummary(story);
                 const isLast = idx === trendingStories.length - 1;

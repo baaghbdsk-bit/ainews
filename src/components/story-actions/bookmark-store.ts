@@ -1,5 +1,7 @@
 'use client';
 
+import { useCallback, useSyncExternalStore } from 'react';
+import { whenAuthSettled } from '@/lib/auth/store';
 import {
   getIdentityStore,
   useIdentityMirror,
@@ -20,48 +22,113 @@ export function useBookmarkMirror(clientId: string): Set<string> {
   return useIdentityMirror(BOOKMARKS_BASE, clientId);
 }
 
-/**
- * One reconciliation per identity per page load.
- *
- * A timeline mounts a Save button per row. Without this guard every one of
- * them would fetch the whole saved list on mount. The promise is kept after it
- * resolves so late mounts reuse the result; a failed run is dropped so the
- * next mount can retry.
- */
-const hydrations = new Map<string, Promise<void>>();
+type SyncStatus = 'loading' | 'ready' | 'failed';
+type Sync = {
+  status: SyncStatus;
+  listeners: Set<() => void>;
+  controller?: AbortController;
+  refresh?: () => void;
+  pending: Set<string>;
+};
 
-/**
- * Reconcile an account's local copy with the server.
- *
- * The server is the source of truth for an account, so a save removed on
- * another device disappears here too. A guest's saves are not lost by that:
- * the sign-in transfer hands them to the account first, and its result is
- * written into this same local copy.
- */
-export function hydrateBookmarks(clientId: string): Promise<void> {
-  if (!clientId) return Promise.resolve();
-  const existing = hydrations.get(clientId);
-  if (existing) return existing;
+const accounts = new Map<string, Sync>();
 
-  const store = getBookmarkStore(clientId);
-  const run = (async () => {
+function state(id: string): Sync {
+  let sync = accounts.get(id);
+  if (!sync) {
+    sync = { status: 'loading', listeners: new Set(), pending: new Set() };
+    accounts.set(id, sync);
+  }
+  return sync;
+}
+
+function notify(sync: Sync, status: SyncStatus) {
+  sync.status = status;
+  sync.listeners.forEach(fn => fn());
+}
+
+export async function refreshBookmarks(id: string) {
+  const sync = state(id);
+  if (sync.controller || sync.pending.size || !sync.listeners.size) return;
+  const controller = new AbortController();
+  sync.controller = controller;
+  notify(sync, 'loading');
+  try {
+    await whenAuthSettled();
+    if (controller.signal.aborted) return;
     const res = await fetch('/api/bookmarks', {
-      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
     });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error();
+    const { userId, slugs } = await res.json();
+    if (userId !== id || !Array.isArray(slugs) || slugs.some(slug => typeof slug !== 'string')) {
+      throw new Error();
+    }
+    if (controller.signal.aborted) return;
+    const store = getBookmarkStore(id);
+    store.write(new Set(slugs));
+    if (store.snapshot() !== JSON.stringify([...new Set(slugs)])) throw new Error();
+    notify(sync, 'ready');
+  } catch {
+    if (!controller.signal.aborted) notify(sync, 'failed');
+  } finally {
+    if (sync.controller === controller) sync.controller = undefined;
+  }
+}
 
-    const payload = (await res.json()) as { slugs?: unknown };
-    if (!Array.isArray(payload.slugs)) return;
-    const server = payload.slugs.filter((s): s is string => typeof s === 'string');
-    store.write(new Set(server));
-  })();
+export function useBookmarkSync(id: string, signedIn: boolean) {
+  const subscribe = useCallback((listener: () => void) => {
+    if (!signedIn) return () => {};
+    const sync = state(id);
+    sync.listeners.add(listener);
+    if (sync.listeners.size === 1) {
+      sync.refresh = () => void refreshBookmarks(id);
+      window.addEventListener('focus', sync.refresh);
+      window.addEventListener('online', sync.refresh);
+      sync.controller?.abort();
+      sync.controller = undefined;
+      sync.refresh();
+    }
+    return () => {
+      sync.listeners.delete(listener);
+      if (!sync.listeners.size && sync.refresh) {
+        window.removeEventListener('focus', sync.refresh);
+        window.removeEventListener('online', sync.refresh);
+        sync.controller?.abort();
+        sync.status = 'loading';
+      }
+    };
+  }, [id, signedIn]);
+  return useSyncExternalStore(subscribe, () => signedIn ? state(id).status : 'ready', () => 'loading' as const);
+}
 
-  hydrations.set(
-    clientId,
-    run.catch(() => {
-      // A failed reconciliation keeps the local copy; let a later mount retry.
-      hydrations.delete(clientId);
-    }),
-  );
-  return hydrations.get(clientId) ?? Promise.resolve();
+export async function setBookmark(id: string, slug: string, saved: boolean, signedIn: boolean) {
+  const sync = state(id);
+  if (sync.pending.has(slug) || (signedIn && sync.status !== 'ready')) return false;
+  sync.pending.add(slug);
+  try {
+    if (signedIn) {
+      const response = await fetch('/api/bookmarks', {
+        method: saved ? 'POST' : 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'X-Bookmark-Owner': id },
+        body: JSON.stringify({ slug }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error();
+    }
+    const store = getBookmarkStore(id);
+    const next = store.read();
+    if (saved) next.add(slug);
+    else next.delete(slug);
+    store.write(next);
+    if (store.read().has(slug) !== saved) throw new Error();
+    return true;
+  } catch {
+    if (signedIn) notify(sync, 'failed');
+    return false;
+  } finally {
+    sync.pending.delete(slug);
+    if (!sync.pending.size && sync.status === 'loading') void refreshBookmarks(id);
+  }
 }

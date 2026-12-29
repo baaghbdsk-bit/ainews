@@ -6,6 +6,7 @@ import { createPublicClient } from '@/lib/supabase/public';
 import { CreateStorySchema, UpdateStorySchema, type Story } from '@/lib/schemas/story';
 import { ZodError } from 'zod';
 import { revalidatePath, revalidateTag } from 'next/cache';
+import { slugBatches } from '@/lib/saved-library';
 import { STORIES_TAG } from '@/lib/cache-tags';
 import { isEditor } from '@/lib/auth/editor';
 import { extractCompany } from '@/lib/story-company';
@@ -79,34 +80,22 @@ export async function getPublishedStories(): Promise<Story[]> {
 }
 
 export async function getPublishedStoriesBySlugs(slugs: string[]): Promise<Story[]> {
-  const uniqueSlugs = [...new Set(slugs)].slice(0, 60);
-  if (uniqueSlugs.length === 0) return [];
-
+  if (!slugs.length) return [];
+  if (slugs.length > 500) throw new Error('Saved story request too large');
   const supabase = createPublicClient();
-  if (!supabase) return [];
-
-  try {
-    const fetchStories = async (): Promise<Story[]> => {
-      const { data, error } = await supabase
-        .from('stories')
-        .select(PUBLISHED_STORY_COLUMNS)
-        .eq('status', 'published')
-        .in('slug', uniqueSlugs)
-        .order('event_date', { ascending: false });
-
-      if (error) {
-        console.error('Failed to fetch saved published stories:', error);
-        return [];
-      }
-
-      return (data ?? []) as Story[];
-    };
-
-    return await withTimeout(fetchStories(), 5000, [], 'Saved stories query');
-  } catch (err) {
-    console.error('Error fetching saved published stories:', err);
-    return [];
+  if (!supabase) throw new Error('Story service unavailable');
+  const stories: Story[] = [];
+  for (const batch of slugBatches(slugs)) {
+    const { data, error, count } = await supabase
+      .from('stories')
+      .select(PUBLISHED_STORY_COLUMNS, { count: 'exact' })
+      .eq('status', 'published')
+      .in('slug', batch)
+      .abortSignal(AbortSignal.timeout(8000));
+    if (error || !data || count !== data.length) throw new Error('Incomplete saved stories query');
+    stories.push(...(data as Story[]));
   }
+  return stories;
 }
 
 /**

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 /**
  * A set of slugs kept in localStorage, scoped to one identity.
@@ -99,21 +99,13 @@ function buildStore(key: string): IdentityStore {
  */
 export function useIdentityMirror(base: string, clientId: string): Set<string> {
   const store = useMemo(() => getIdentityStore(base, clientId), [base, clientId]);
-  const [values, setValues] = useState<Set<string>>(() => new Set<string>());
-
-  useEffect(() => {
-    let active = true;
-    const refresh = () => {
-      if (!active) return;
-      setValues(store.read());
-    };
-    refresh();
-    const unsubscribe = store.subscribe(refresh);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [store]);
-
-  return values;
+  const raw = useSyncExternalStore(store.subscribe, store.snapshot, () => '[]');
+  return useMemo(() => {
+    try {
+      const items: unknown = JSON.parse(raw);
+      return new Set<string>(Array.isArray(items) ? items.filter(item => typeof item === 'string') : []);
+    } catch {
+      return new Set<string>();
+    }
+  }, [raw]);
 }

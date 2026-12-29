@@ -5,28 +5,19 @@ import type { User } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { getOrCreateClientId } from '@/components/story-actions/client-id';
 import { getBookmarkStore } from '@/components/story-actions/bookmark-store';
+import { confirmedUser } from './editor';
+import { mergePreferences } from './preferences';
 import { claimGuestVotes } from '@/lib/actions/votes';
 
 export type AuthStatus = 'loading' | 'guest' | 'signed-in';
 
-export interface SignUpResult {
-  autoSignedIn: boolean;
-  signInError?: string;
-}
-
 export interface AuthState {
   user: User | null;
   status: AuthStatus;
-  /**
-   * The account id when signed in. A guest gets the local browser token,
-   * which is now only a storage scope: votes and saves are refused without
-   * an account, and the token exists so a legacy guest's data can still be
-   * claimed on sign-in.
-   */
   clientId: string;
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
-  signUp: (email: string, password: string, fullName?: string) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<void>;
   sendMagicLink: (email: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -109,7 +100,7 @@ const SERVER_SNAPSHOT: AuthState = {
   clientId: '',
   signIn,
   signInWithGoogle,
-    signUp,
+  signUp,
   sendMagicLink,
   resetPassword,
   updatePassword,
@@ -125,7 +116,8 @@ function getServerSnapshot(): AuthState {
 
 /** Where Supabase should send the reader back to after a link. */
 function callbackUrl(nextPath?: string): string {
-  const next = nextPath ?? `${window.location.pathname}${window.location.search}`;
+  const here = window.location;
+  const next = nextPath ?? (['/login', '/signup'].includes(here.pathname) ? '/latest' : here.pathname + here.search);
   return `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 }
 
@@ -145,29 +137,45 @@ async function claimGuestBookmarks(userId: string): Promise<void> {
   const guest = guestStore.read();
   if (!guest.size) return;
 
-  const res = await fetch('/api/bookmarks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slugs: Array.from(guest) }),
-  });
-  if (!res.ok) return;
+  const slugs = Array.from(guest);
+  for (let offset = 0; offset < slugs.length; offset += 500) {
+    if (user?.id !== userId) return;
+    const res = await fetch('/api/bookmarks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bookmark-Owner': userId },
+      body: JSON.stringify({ slugs: slugs.slice(offset, offset + 500) }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return;
+  }
 
   const accountStore = getBookmarkStore(userId);
   accountStore.write(new Set([...accountStore.read(), ...guest]));
-  guestStore.write(new Set());
+  guestStore.write(new Set([...guestStore.read()].filter(slug => !guest.has(slug))));
+}
+
+async function importPreferences(userId: string) {
+  const key = 'neubench_following_' + GUEST_ID;
+  const raw = localStorage.getItem(key);
+  const supabase = createClient();
+  if (!raw || !supabase || user?.id !== userId) return;
+  const data = mergePreferences(user.user_metadata ?? {}, JSON.parse(raw));
+  const { error, data: result } = await supabase.auth.updateUser({ data });
+  if (!error && result.user?.id === userId && localStorage.getItem(key) === raw) {
+    localStorage.removeItem(key);
+  }
 }
 
 async function claimGuest(userId: string) {
   if (!GUEST_ID || GUEST_ID === userId) return;
+  // Let the auth listener release its session lock before updating preferences.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  if (user?.id !== userId) return;
+  await Promise.allSettled([importPreferences(userId), claimGuestBookmarks(userId)]);
   try {
     await claimGuestVotes(GUEST_ID);
   } catch {
     // A failed claim must never break the sign-in.
-  }
-  try {
-    await claimGuestBookmarks(userId);
-  } catch {
-    // Same: keep the reader signed in even if the transfer fails.
   }
 }
 
@@ -199,6 +207,19 @@ export function whenAuthSettled(): Promise<void> {
   return claimedFor?.promise ?? Promise.resolve();
 }
 
+export async function refreshPreferences(id: string) {
+  await whenAuthSettled();
+  const client = createClient();
+  if (!client || user?.id !== id) return;
+  const before = user;
+  const { data, error } = await client.auth.getUser();
+  if (error || !data.user || data.user.id !== id || !confirmedUser(data.user)) throw new Error('Account unavailable');
+  if (user !== before) return;
+  user = data.user;
+  snapshot = buildSnapshot();
+  emit();
+}
+
 
 export async function signInWithGoogle(): Promise<void> {
   const supabase = createClient();
@@ -221,10 +242,12 @@ export async function signIn(email: string, password: string): Promise<void> {
   const supabase = createClient();
   if (!supabase) throw new Error('Authentication is not available.');
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error?.code === 'email_not_confirmed') throw new Error('Confirm your email before signing in.');
   if (error) throw new Error(error.message);
+  if (!confirmedUser(data.user)) throw new Error('Confirm your email before signing in.');
 
   if (data.user) {
-    user = data.user;
+    user = confirmedUser(data.user);
     ready = true;
     snapshot = buildSnapshot();
     emit();
@@ -232,35 +255,25 @@ export async function signIn(email: string, password: string): Promise<void> {
   }
 }
 
-export async function signUp(
-  email: string,
-  password: string,
-  fullName?: string,
-): Promise<SignUpResult> {
-  // The account is created server-side so it can sign in right away instead of
-  // waiting on an email. It is recorded as unverified, which the profile shows.
+async function registrationRequest(body: Record<string, string | undefined>) {
   const res = await fetch('/api/auth/signup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, fullName }),
+    body: JSON.stringify(body),
   });
-
+  if (res.status === 429) throw new Error('Please wait a minute before requesting another email.');
   if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(data?.error ?? 'Could not create the account. Try again.');
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error ?? 'Could not send a verification email. Please try again.');
   }
+}
 
-  // The account exists from here on. A failed automatic sign-in is a
-  // recoverable state, not a failed signup.
-  try {
-    await signIn(email, password);
-    return { autoSignedIn: true };
-  } catch (err) {
-    return {
-      autoSignedIn: false,
-      signInError: err instanceof Error ? err.message : 'Automatic sign-in failed.',
-    };
-  }
+export function signUp(email: string, password: string, fullName?: string) {
+  return registrationRequest({ email, password, fullName });
+}
+
+export function resendConfirmation(email: string) {
+  return registrationRequest({ action: 'resend', email });
 }
 
 export async function resetPassword(email: string): Promise<void> {
@@ -292,7 +305,7 @@ export async function updatePassword(password: string): Promise<void> {
   }
 
   if (data.user) {
-    user = data.user;
+    user = confirmedUser(data.user);
     ready = true;
     snapshot = buildSnapshot();
     emit();
@@ -318,6 +331,7 @@ export async function signOut(): Promise<void> {
   user = null;
   ready = true;
   claimedFor = null;
+  snapshot = buildSnapshot();
   emit();
 }
 
@@ -342,22 +356,16 @@ export function startAuth(): void {
     return;
   }
 
-  supabase.auth.getSession().then(({ data }) => {
-    user = data.session?.user ?? null;
-    ready = true;
-    snapshot = buildSnapshot();
-    emit();
-    if (data.session?.user) void ensureGuestClaim(data.session.user.id);
-  });
-
   supabase.auth.onAuthStateChange((event, session) => {
-    user = session?.user ?? null;
+    user = confirmedUser(session?.user);
+    if (!user) claimedFor = null;
+    if (user) authOpen = false;
     ready = true;
     snapshot = buildSnapshot();
     emit();
     // Covers the link-based sign-ins that complete after the page loads.
-    if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
-      void ensureGuestClaim(session.user.id);
+    if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && user) {
+      void ensureGuestClaim(user.id);
     }
   });
 }
@@ -385,7 +393,7 @@ export function useAccount() {
       status,
       signIn,
       signInWithGoogle,
-    signUp,
+      signUp,
       sendMagicLink,
       resetPassword,
       updatePassword,

@@ -34,16 +34,17 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
   const chartHeight = height - padTop - padBottom;
 
   // Domain scales
-  // X: Artificial Analysis Intelligence Index (0 to 70 empirical index; dataset models range 4.8 to 57.6)
+  const comparable = [...allModels, ...selectedModels].filter(m =>
+    Number.isFinite(m.benchmarks['aa-intelligence']?.score) && Number.isFinite(m.pricing.outputPerMillion)
+  );
   const minScore = 0;
-  const maxScore = 70;
+  const maxScore = Math.ceil(Math.max(70, ...comparable.map(m => m.benchmarks['aa-intelligence'].score)) / 10) * 10;
   const scoreToX = (score: number) => {
     const clamped = Math.max(minScore, Math.min(maxScore, score));
     return padLeft + ((clamped - minScore) / (maxScore - minScore)) * chartWidth;
   };
 
-  // Y: Output Cost ($0 to $35) — using square root scale for distinguishing budget vs premium
-  const maxPrice = 35;
+  const maxPrice = Math.ceil(Math.max(30, ...comparable.map(m => m.pricing.outputPerMillion as number)) / 10) * 10;
   const priceToY = (price: number) => {
     const clamped = Math.max(0, Math.min(maxPrice, price));
     // Sqrt scale makes $0.30 - $5.00 distinguishable from $15 - $30
@@ -58,8 +59,8 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
   const selectedSet = new Set(selectedModels.map((m) => m.id));
 
   // Ticks
-  const scoreTicks = [10, 20, 30, 40, 50, 60, 70];
-  const priceTicks = [0, 1, 5, 10, 20, 30];
+  const scoreTicks = Array.from({ length: maxScore / 10 }, (_, i) => (i + 1) * 10);
+  const priceTicks = [0, 1, 5, 10, 20, maxPrice];
 
   // Partition selected models into plottable vs unplottable
   const plottableSelected: { model: AIModelRecord; capability: number; cost: number }[] = [];
@@ -69,9 +70,8 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
     const capability = m.benchmarks['aa-intelligence']?.score;
     const hasCapability = typeof capability === 'number' && Number.isFinite(capability);
     const hasNumericCost = typeof m.pricing.outputPerMillion === 'number' && Number.isFinite(m.pricing.outputPerMillion);
-    const isOpenWeights = m.specs.isOpenWeights || m.pricing.outputPerMillion === 'Free (Open Weights)';
 
-    if (!hasCapability && !hasNumericCost && !isOpenWeights) {
+    if (!hasCapability && !hasNumericCost) {
       unplottableSelected.push({
         model: m,
         reason: 'Missing both Intelligence Index and verified pricing',
@@ -81,7 +81,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
         model: m,
         reason: 'No published Artificial Analysis Intelligence Index',
       });
-    } else if (!hasNumericCost && !isOpenWeights) {
+    } else if (!hasNumericCost) {
       unplottableSelected.push({
         model: m,
         reason: 'Pricing unverified or unlisted (contact vendor)',
@@ -90,7 +90,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
       plottableSelected.push({
         model: m,
         capability,
-        cost: hasNumericCost ? (m.pricing.outputPerMillion as number) : 0,
+        cost: m.pricing.outputPerMillion as number,
       });
     }
   });
@@ -102,7 +102,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
           <div className="radar-tag">Capability Economics</div>
           <h3 className="radar-title">Capability vs. API Output Cost</h3>
           <p className="radar-subtitle">
-            Quadrant positioning of the Artificial Analysis Intelligence Index against output cost ($/1M tokens). Models without verified capability or pricing metrics are excluded from plot coordinates to prevent artificial distortion.
+            Compare hosted output prices with Intelligence Index scores. The guides mark 30 points and $7.50 per million output tokens.
           </p>
         </div>
 
@@ -262,9 +262,8 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
               const capability = m.benchmarks['aa-intelligence']?.score;
               if (typeof capability !== 'number' || !Number.isFinite(capability)) return null;
               const hasNumericCost = typeof m.pricing.outputPerMillion === 'number' && Number.isFinite(m.pricing.outputPerMillion);
-              const isOpenWeights = m.specs.isOpenWeights || m.pricing.outputPerMillion === 'Free (Open Weights)';
-              if (!hasNumericCost && !isOpenWeights) return null;
-              const cost = hasNumericCost ? (m.pricing.outputPerMillion as number) : 0;
+              if (!hasNumericCost) return null;
+              const cost = m.pricing.outputPerMillion as number;
               const cx = scoreToX(capability);
               const cy = priceToY(cost);
 
@@ -339,11 +338,8 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
         {hoveredModel && (() => {
           const capability = hoveredModel.benchmarks['aa-intelligence']?.score;
           const hasNumericCost = typeof hoveredModel.pricing.outputPerMillion === 'number' && Number.isFinite(hoveredModel.pricing.outputPerMillion);
-          const isOpenWeights = hoveredModel.specs.isOpenWeights || hoveredModel.pricing.outputPerMillion === 'Free (Open Weights)';
           const costDisplay = hasNumericCost
-            ? `$${(hoveredModel.pricing.outputPerMillion as number).toFixed(2)}/1M${(hoveredModel.pricing.outputPerMillion as number) > maxPrice ? ' (clamped)' : ''}`
-            : isOpenWeights
-            ? 'Free (Open Weights)'
+            ? `$${(hoveredModel.pricing.outputPerMillion as number).toFixed(2)}/1M`
             : 'Pricing unverified';
 
           return (
@@ -362,7 +358,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
                   <span className="hover-stat-label">Capability</span>
                   <span className="hover-stat-val text-violet-400">
                     {typeof capability === 'number'
-                      ? `${capability} / 100`
+                      ? `${capability} points`
                       : 'Not reported'}
                   </span>
                 </div>
@@ -410,7 +406,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
       {/* Data Source Provenance Footer */}
       <div className="quadrant-provenance-footer">
         <div className="provenance-item">
-          <strong>Capability Axis (X):</strong> Artificial Analysis Intelligence Index (0–70 empirical scale; 30+ baseline indicates frontier reasoning; source:{' '}
+          <strong>Capability Axis (X):</strong> Artificial Analysis Intelligence Index (points, source:{' '}
           <a
             href="https://artificialanalysis.ai/leaderboards/models"
             target="_blank"
@@ -421,7 +417,7 @@ export function ModelQuadrantChart({ selectedModels, allModels }: ModelQuadrantC
           )
         </div>
         <div className="provenance-item">
-          <strong>Cost Axis (Y):</strong> Hosted API pricing per 1M output tokens (verified via OpenRouter API &amp; vendor rate cards; open-weight weights map to $0/1M self-hosted software cost)
+          <strong>Cost Axis (Y):</strong> Hosted API price per million output tokens. The vertical axis uses a square root scale. Models without a numeric price are omitted.
         </div>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { confirmedUser } from './editor';
 import type { User } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 
@@ -12,7 +13,7 @@ export async function getSessionUser(): Promise<User | null> {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) return null;
-    return data.user;
+    return confirmedUser(data.user);
   } catch {
     return null;
   }

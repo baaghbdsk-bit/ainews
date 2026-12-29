@@ -8,7 +8,8 @@ const CLIENT_ID_KEY = 'signal_client_token';
  */
 export function getOrCreateClientId(): string {
   if (typeof window === 'undefined') return '';
-  let id = localStorage.getItem(CLIENT_ID_KEY);
+  let id: string | null;
+  try { id = localStorage.getItem(CLIENT_ID_KEY); } catch { return 'anon_session'; }
   if (!id) {
     id = 'anon_' + Math.random().toString(36).substring(2, 12) + '_' + Date.now().toString(36);
     try {
