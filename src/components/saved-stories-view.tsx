@@ -1,7 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { PhoneDetails, ReadingSummary } from './reading-layout';
+import { articleHost, attribution } from '@/lib/publisher';
 import Link from 'next/link';
+import { useReader } from './reader-state';
+import { LibraryEntry, LibraryUpdates, exportLibrary } from './library-tools';
+import { StoryModels } from './benchmarks/story-models';
 import { Bookmark, Search, ArrowRight } from 'lucide-react';
 import { BookmarkButton, ShareButton, UpvoteButton, useBookmarks } from '@/components/story-actions';
 import { useAuth } from '@/lib/auth/store';
@@ -22,6 +27,10 @@ const EMPTY_STORIES: TimelineStoryDisplay[] = [];
 export function SavedStoriesView() {
   const { bookmarks, sync, retry } = useBookmarks();
   const { status: authStatus, clientId, openAuth } = useAuth();
+  const reader=useReader(clientId);
+  const {entries}=reader.state;
+  const [collection,setCollection]=useState('');
+  const [status,setStatus]=useState('');
   const [visible, setVisible] = useState(30);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompany, setSelectedCompany] = useState('all');
@@ -60,10 +69,13 @@ export function SavedStoriesView() {
     (bookmarks.size > 0 && !currentResult);
   const stories = currentResult?.stories ?? EMPTY_STORIES;
   const missing = currentResult && !currentResult.error ? bookmarks.size - stories.length : 0;
-  const filtered = Boolean(searchQuery.trim() || selectedCompany !== 'all' || selectedTopic !== 'all');
+  const filtered = Boolean(collection || status || searchQuery.trim() || selectedCompany !== 'all' || selectedTopic !== 'all');
   const savedStories = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return stories.filter((story) => {
+      const entry=entries[story.slug];
+      if(collection && entry?.collection?.trim()!==collection)return false;
+      if(status && Boolean(entry?.done)!==(status==='done'))return false;
       if (!bookmarks.has(story.slug)) return false;
       if (selectedCompany !== 'all' && story.company?.toLowerCase() !== selectedCompany.toLowerCase()) {
         return false;
@@ -72,14 +84,14 @@ export function SavedStoriesView() {
         return false;
       }
       return (
-        !query ||
+        !query || entry?.note?.toLowerCase().includes(query) || entry?.collection?.toLowerCase().includes(query) ||
         story.title.toLowerCase().includes(query) ||
         story.summary.toLowerCase().includes(query) ||
         story.deck?.toLowerCase().includes(query) ||
         story.company?.toLowerCase().includes(query)
       );
     });
-  }, [bookmarks, searchQuery, selectedCompany, selectedTopic, stories]);
+  }, [bookmarks, searchQuery, selectedCompany, selectedTopic, stories, entries, collection, status]);
 
   const companies = useMemo(
     () => [...new Set(stories.map((story) => story.company).filter((company): company is string => Boolean(company)))].sort(),
@@ -90,7 +102,10 @@ export function SavedStoriesView() {
     [stories],
   );
 
+  const collections=[...new Set(stories.map(s=>entries[s.slug]?.collection?.trim()).filter((name):name is string=>!!name))].sort();
   const clearFilters = () => {
+    setCollection('');
+    setStatus('');
     setSearchQuery('');
     setSelectedCompany('all');
     setSelectedTopic('all');
@@ -122,7 +137,22 @@ export function SavedStoriesView() {
           {missing} saved {missing === 1 ? 'story is' : 'stories are'} unavailable right now. We’ve kept your bookmarks.
         </p>}
 
-        <div className="saved-stories-filters">
+        <LibraryUpdates store={reader} stories={stories}/>
+        {stories.length>0 && <PhoneDetails title="Collections, status and export"><section className="nb-reader">
+          <div className="nb-tools">
+            <select aria-label="Collection filter" value={collection} onChange={e=>setCollection(e.target.value)}>
+              <option value="">All collections</option>
+              {collections.map(name=><option key={name}>{name}</option>)}
+            </select>
+            <datalist id="nb-collections">{collections.map(name=><option key={name} value={name}/>)}</datalist>
+            <select aria-label="Reading status" value={status} onChange={e=>setStatus(e.target.value)}>
+              <option value="">All reading statuses</option><option value="later">Read later</option><option value="done">Completed</option>
+            </select>
+            <button disabled={!savedStories.length} onClick={()=>exportLibrary(savedStories,reader)}>Export {savedStories.length} with notes (JSON)</button>
+          </div>
+          <p>{reader.temporary?'Storage blocked. Changes last until reload.':'Notes, collections, reading status and topic updates stay in this browser. Updates appear here when you visit.'}</p>
+        </section></PhoneDetails>}
+        {stories.length > 0 && <div className="saved-stories-filters">
           <label className="saved-search-control">
             <Search size={14} className="ex-search-icon" />
             <input
@@ -152,7 +182,7 @@ export function SavedStoriesView() {
             <option value="all">All Topics</option>
             {topics.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
           </select>
-        </div>
+        </div>}
 
         {filtered && !isLoading && !currentResult?.error && (
           <div className="library-filter-status">
@@ -185,6 +215,7 @@ export function SavedStoriesView() {
           <div className="ex-timeline-panels-list" aria-label="Saved AI Dispatches">
             {savedStories.slice(0, visible).map((story, index) => {
               const cleanTitle = cleanTitleEditorial(story.title);
+              const direct = articleHost(story.sourceUrl);
               const cleanSummary = resolveCardSummary(story);
 
               return (
@@ -206,7 +237,7 @@ export function SavedStoriesView() {
                     {story.company && <span className="ex-tag ex-tag-entity">{story.company}</span>}
                   </div>
                   <h2 className="ex-panel-title">
-                    {story.sourceUrl ? (
+                    {direct ? (
                       <a href={story.sourceUrl} target="_blank" rel="noopener noreferrer">
                         {cleanTitle}
                       </a>
@@ -214,17 +245,20 @@ export function SavedStoriesView() {
                       <span>{cleanTitle}</span>
                     )}
                   </h2>
-                  {cleanSummary && <p className="ex-panel-summary">{cleanSummary}</p>}
+                  <ReadingSummary text={cleanSummary}/>
+                  <div className="nb-reader">{attribution(story.title, story.sourceUrl)}</div>
+                  <PhoneDetails title={entries[story.slug]?.collection || "Notes and reading status"}><LibraryEntry store={reader} story={story}/></PhoneDetails>
+                  <StoryModels models={story.relatedModels} />
                   <div className="ex-panel-footer">
                     <div className="ex-panel-footer-links">
-                      {story.sourceUrl && (
+                      {direct && (
                         <a
                           href={story.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="ex-panel-read-link"
                         >
-                        <span>Read original article</span>
+                        <span>Read original</span>
                         <ArrowRight size={13} />
                         </a>
                       )}
@@ -232,7 +266,7 @@ export function SavedStoriesView() {
                     <div className="ex-panel-actions">
                       <UpvoteButton slug={story.slug} baseCount={story.upvoteCount ?? 0} />
                       <BookmarkButton slug={story.slug} />
-                      <ShareButton title={story.title} slug={story.slug} topic={story.topic} sourceUrl={story.sourceUrl} />
+                      {direct && <ShareButton title={story.title} slug={story.slug} topic={story.topic} sourceUrl={story.sourceUrl} />}
                     </div>
                   </div>
                 </div>

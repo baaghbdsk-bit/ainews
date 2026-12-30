@@ -37,6 +37,8 @@ export async function resolve(specifier, context, next) {
 register(`data:text/javascript,${encodeURIComponent(EXTENSION_RESOLVER)}`);
 
 const { monthlyCost, shortlist } = await import('../src/lib/benchmarks/finder.ts');
+const { matchedModelIds, storyModels } = await import('../src/lib/benchmarks/news.ts');
+const { profileResults, alternatives } = await import('../src/lib/benchmarks/profile.ts');
 const { AI_MODELS_DATA, BENCHMARK_DEFINITIONS } = await import(
   '../src/lib/benchmarks/data.ts'
 );
@@ -113,6 +115,35 @@ assert(findModels({ gains: true }).map(r => r.delta).join() === '5', 'Increases 
 assert(!findModels({ input: -1 }).length && !findModels({ budget: 0 }).length, 'Negative volumes and unaffordable requests yield no matches');
 assert(!shortlist(candidates, 'missing', {}, usage).length, 'No substitution on an unreported task');
 
+assert(AI_MODELS_DATA.every(m => /^[\w.-]+\/[\w.-]+$/.test(m.id)), 'Model IDs fit the provider and model route segments');
+assert(AI_MODELS_DATA.every(m => {
+  const rows = profileResults(m);
+  return rows.length === Object.keys(m.benchmarks).length && rows.every(row => {
+    const population = AI_MODELS_DATA.filter(other => other.benchmarks[row.id]);
+    return row.total === population.length && row.rank === 1 + population.filter(other =>
+      other.benchmarks[row.id].score > row.result.score).length;
+  });
+}), 'Profile ranks use the reported test population and give equal scores the same rank');
+assert(AI_MODELS_DATA.every(m => Object.keys(m.benchmarks).every(test => {
+  const peers = alternatives(m, test);
+  return new Set(peers.map(peer => peer.id)).size === peers.length && peers.every(peer =>
+    peer.id !== m.id && AI_MODELS_DATA.some(candidate => candidate.id === peer.id && candidate.benchmarks[test]) &&
+    (!peer.reason.includes('lower cost') || peer.cost < monthlyCost(m, 1, 0.25)));
+})), 'Alternatives report the same test and cheaper options cost less at the stated volume');
+assert(!matchedModelIds('How to summarize documents and extract a glimpse of Step 5').length,
+  'Generic words and step numbers do not identify a model');
+assert(!matchedModelIds('Claude Sonnet 5.5999 and GPT-6.2 Astra Mini').length,
+  'Unknown versions and variants do not inherit a base model');
+const example = AI_MODELS_DATA.find(m => /^Claude (Opus|Sonnet) [0-9]+\.[0-9]+$/.test(m.name));
+if (example) {
+  const reversed = example.name.replace(/Claude (\w+) (.+)/, 'Claude $2 $1');
+  assert(matchedModelIds(reversed, example.name).join() === example.id, 'Alternate word order and repeated mentions resolve once');
+  assert(storyModels('Research update', example.name)?.[0].id === example.id, 'Summary-only matches reach the story');
+}
+const pair = AI_MODELS_DATA.filter(m => m.benchmarks['aa-intelligence'] && m.name.includes(' ') && /\d\./.test(m.name)).slice(0,2);
+const match = storyModels(pair.map(m => m.name).join(' vs '));
+assert(match?.length === 2 && match.every(m => m.result?.test === 'aa-intelligence' && !m.peer),
+  'Two named models are compared on their shared test');
 const outOfWindow = AI_MODELS_DATA.filter((m) => m.specs.releaseDate < WINDOW_START);
 assert(
   outOfWindow.length === 0,

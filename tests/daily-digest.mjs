@@ -1,4 +1,13 @@
 import assert from 'node:assert/strict';
+import { publisherName } from '../src/lib/publisher.ts';
+const internal = 'Google News — AI tag-filtered (launch/release/unveils/announces)';
+assert.equal(publisherName(internal,'https://news.google.com/rss/articles/test'), 'Google News');
+assert.equal(publisherName(internal,'https://news.google.com/rss/articles/test','Example Journal'), 'Example Journal');
+assert.equal(publisherName('Google News — OpenAI','https://www.example.org/report'), 'example.org');
+assert.equal(publisherName('MIT Technology Review','https://example.org'), 'MIT Technology Review');
+import { trend, earlierStory, interests, toggle } from '../src/lib/reader.ts';
+import { deduplicateStories } from '../src/lib/story-dedup.ts';
+import { calendar, reminder } from '../src/lib/events.ts';
 import { selectDigestHighlights } from '../src/lib/digest-priority.ts';
 import { extractCompany } from '../src/lib/story-company.ts';
 
@@ -121,4 +130,33 @@ assert.ok(
   `Expected Skydive to rank #1 via Tier-1 family + launch + multi-outlet buzz, got: ${skydiveHighlights[0].title}`,
 );
 
-console.log('Daily digest priority regression tests passed.');
+const base = story({slug:'a',company:'Lab',title:'Lab launches a powerful new image editor',topic:'Products'});
+const group = deduplicateStories([base,
+  {...base,slug:'b',sourceUrl:'https://www.example.com/other'},
+  {...base,slug:'c',sourceUrl:'https://other.example/report',upvoteCount:2},
+  {...base,slug:'d',sourceUrl:'javascript:invalid',source:''},
+]);
+assert.equal(group.length,1);
+assert.equal(group[0].coverageCount,2);
+assert.equal(group[0].reports.length,3);
+assert.equal(group[0].upvoteCount,2);
+const today = trend(base,base.date);
+assert.equal(today.age,0);
+assert.equal(trend(base,'2026-10-30').score,today.score/2);
+assert.ok(trend(group[0],base.date).score>today.score);
+assert.ok(trend({...base,upvoteCount:10000},base.date).score<=today.score+20);
+assert.deepEqual(toggle(toggle([],base.slug),base.slug),[]);
+const named = {...base,relatedModels:[{id:'lab/model',name:'New Model'}]};
+assert.deepEqual(interests(named,['Lab'],['Products'],['editor'],['lab/model']),[['Lab'],['Products'],['editor'],['New Model']]);
+assert.ok(earlierStory(named,{...named,slug:'old',date:'2026-10-23'}));
+assert.ok(!earlierStory(named,{...named,slug:'future',date:'2026-10-27'}));
+assert.equal(new Set(calendar.map(e=>e.id)).size,calendar.length);
+for(const event of calendar){
+  const ics=reminder(event);
+  assert.match(ics,/TRIGGER:-P1D/);
+  assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
+  assert.ok(ics.includes(event.source));
+}
+assert.match(reminder(calendar.find(e=>e.id==='aaai-27')),/DTEND;VALUE=DATE:20270224/);
+assert.match(reminder(calendar.find(e=>e.id==='icml-27-paper')),/DTSTART:20270123T115900Z/);
+console.log('Daily digest, reader and calendar regression tests passed.');

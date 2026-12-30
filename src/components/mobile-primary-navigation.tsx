@@ -1,33 +1,59 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { PwaInstallPrompt } from './pwa-install-prompt';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { BarChart2, Bookmark, Ellipsis, Newspaper, TrendingUp } from 'lucide-react';
 
 const primaryLinks = [
-  { href: '/latest', label: 'Highlight', icon: Newspaper, matchMode: 'highlight' as const },
+  { href: '/latest', label: 'News', icon: Newspaper, matchMode: 'highlight' as const },
   { href: '/trending', label: 'Trending', icon: TrendingUp, matchMode: null },
   { href: '/benchmarks', label: 'Benchmarks', icon: BarChart2, matchMode: null },
   { href: '/saved', label: 'Saved', icon: Bookmark, matchMode: null },
 ] as const;
 
 const moreLinks = [
+  { href: '/models', label: 'Model directory' },
+  { href: '/events', label: 'AI calendar' },
   { href: '/latest?mode=all', label: 'All Feed' },
   { href: '/latest?mode=foryou', label: 'For You' },
   { href: '/about', label: 'About' },
   { href: '/connect', label: 'Connect' },
 ] as const;
 
-function MobilePrimaryNavigationInner() {
+function MobilePrimaryNavigationInner({ slotRef }: { slotRef: (node: HTMLDivElement | null) => void }) {
   const pathname = usePathname() || '/';
   const searchParams = useSearchParams();
   const mode = searchParams?.get('mode');
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
+  const menuRef = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isMoreOpen) return;
+    const outside = (e: Event) => {
+      if (!menuRef.current?.contains(e.target as Node)) setIsMoreOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMoreOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [isMoreOpen]);
+
   const isLinkActive = (href: string, matchMode: 'highlight' | null) => {
     if (matchMode === 'highlight') return pathname === '/latest';
-    return pathname === href;
+    return pathname === href || pathname.startsWith(href + '/');
   };
 
   const isMoreLinkActive = (href: string) => {
@@ -36,7 +62,7 @@ function MobilePrimaryNavigationInner() {
     return pathname === href;
   };
 
-  const isMoreActive = moreLinks.some(({ href }) => isMoreLinkActive(href));
+  const isMoreActive = pathname !== '/latest' && moreLinks.some(({ href }) => isMoreLinkActive(href));
   const isAuthRoute =
     pathname === '/login' ||
     pathname === '/signup' ||
@@ -47,9 +73,8 @@ function MobilePrimaryNavigationInner() {
   if (isAuthRoute || isAdminRoute) return null;
 
   return (
-    <nav className="mobile-primary-nav" aria-label="Primary navigation">
-      {isMoreOpen && (
-        <div className="mobile-more-menu" id="mobile-more-menu">
+    <nav ref={menuRef} className="mobile-primary-nav" aria-label="Primary navigation">
+        <div className="mobile-more-menu" id="mobile-more-menu" hidden={!isMoreOpen}>
           {moreLinks.map(({ href, label }) => (
             <Link
               key={href}
@@ -61,8 +86,8 @@ function MobilePrimaryNavigationInner() {
               {label}
             </Link>
           ))}
+          <div id="mobile-install-slot" ref={slotRef} />
         </div>
-      )}
       <div className="mobile-primary-nav-items">
         {primaryLinks.map(({ href, label, icon: Icon, matchMode }) => {
           const isActive = isLinkActive(href, matchMode);
@@ -83,6 +108,7 @@ function MobilePrimaryNavigationInner() {
         <button
           type="button"
           className={isMoreActive || isMoreOpen ? 'is-active' : undefined}
+          ref={trigger}
           aria-expanded={isMoreOpen}
           aria-controls="mobile-more-menu"
           onClick={() => setIsMoreOpen((open) => !open)}
@@ -96,9 +122,13 @@ function MobilePrimaryNavigationInner() {
 }
 
 export function MobilePrimaryNavigation() {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return (
-    <Suspense fallback={null}>
-      <MobilePrimaryNavigationInner />
-    </Suspense>
+    <>
+      <Suspense fallback={null}>
+        <MobilePrimaryNavigationInner slotRef={setSlot} />
+      </Suspense>
+      <PwaInstallPrompt slot={slot} />
+    </>
   );
 }

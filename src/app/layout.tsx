@@ -6,7 +6,6 @@ import { AuthDialog } from "@/components/auth/auth-dialog";
 import { WelcomeGate } from "@/components/auth/welcome-gate";
 import { GuestNotice } from "@/components/auth/guest-notice";
 import { PwaRegister } from "@/components/pwa-register";
-import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import { MobilePrimaryNavigation } from "@/components/mobile-primary-navigation";
 import { RouteMotion } from "@/components/route-motion";
 
@@ -269,7 +268,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <AuthDialog />
         <GuestNotice />
         <PwaRegister />
-        <PwaInstallPrompt />
 
         {process.env.NEXT_PUBLIC_VERCEL_ENV && <Analytics />}
         {/* Cloudflare Web Analytics */}

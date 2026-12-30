@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+
 import React from 'react';
 import {
   Calendar,
@@ -39,7 +41,7 @@ export function BenchmarkSpecsTable({ selectedModels }: BenchmarkSpecsTableProps
                     className={`model-color-dot fill-${m.developerColor}`}
                     aria-hidden="true"
                   />
-                  {m.name}
+                  <Link href={'/models/' + m.id}>{m.name}</Link>
                 </span>
                 <span className="table-th-model-dev">{m.developer}</span>
               </th>

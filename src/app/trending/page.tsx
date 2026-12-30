@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 
 import { ExploreTabs } from "@/components/explore-tabs";
-import { getTimelinePage } from "@/lib/timeline";
+import { getTrendingWindow } from "@/lib/timeline";
 
 export const metadata: Metadata = {
-  title: "Trending AI News & Community Upvotes — NeuBench",
+  title: "Trending AI News — NeuBench",
   description:
-    "See what the global artificial intelligence community is upvoting and discussing right now across models, research, and tools.",
+    "Explore recent AI news ranked by freshness, coverage, editorial relevance and votes.",
   alternates: {
     canonical: "/trending",
   },
   openGraph: {
-    title: "Trending AI News & Community Upvotes — NeuBench",
-    description: "What the community is upvoting and discussing right now.",
+    title: "Trending AI News — NeuBench",
+    description: "Recent AI developments and the coverage behind them.",
     type: "website",
   },
 };
@@ -20,9 +20,9 @@ export const metadata: Metadata = {
 export const revalidate = 60;
 
 export default async function TrendingPage() {
-  const initialStories = await getTimelinePage({}, 0, 200)
-    .then((page) => page.stories)
+  const today = new Date().toISOString().slice(0, 10);
+  const initialStories = await getTrendingWindow(today)
     .catch(() => []);
 
-  return <ExploreTabs initialView="trending" stories={initialStories} />;
+  return <ExploreTabs initialView="trending" trendDate={today} stories={initialStories} />;
 }

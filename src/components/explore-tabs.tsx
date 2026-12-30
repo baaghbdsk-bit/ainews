@@ -2,6 +2,9 @@
 
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { ReadingSummary, usePhone } from './reading-layout';
+import { attribution, isDiscoverySource, publisherName } from '@/lib/publisher';
+import { StoryModels } from './benchmarks/story-models';
 import type { TimelineStoryDisplay } from '@/lib/timeline';
 import { AccountButton } from '@/components/auth/account-button';
 import { BookmarkButton, ShareButton, UpvoteButton } from '@/components/story-actions';
@@ -9,7 +12,10 @@ import { useVoteMirror } from '@/components/story-actions/vote-store';
 import { useAuth, refreshPreferences, whenAuthSettled } from '@/lib/auth/store';
 import { readPreferences } from '@/lib/auth/preferences';
 import { createClient } from '@/lib/supabase/client';
-import { scoreDigestStory, selectDigestHighlights } from '@/lib/digest-priority';
+import { useReader } from './reader-state';
+import { Briefing, Context, FeedTools, ModelInterests, Sources, StoryControls, useResume, useVisits } from './reader-tools';
+import { interests, trend } from '@/lib/reader';
+import { selectDigestHighlights } from '@/lib/digest-priority';
 import { deduplicateStories } from '@/lib/story-dedup';
 import { readyForFeed, readyForHighlights, resolveCardSummary } from '@/lib/overview';
 import { extractCompany } from '@/lib/story-company';
@@ -26,7 +32,6 @@ import {
   ChevronDown,
   Filter,
   Sparkles,
-  Zap,
   Search,
   X,
   Layers,
@@ -156,10 +161,10 @@ function mapDirectStory(row: unknown, fallbackDate: string): TimelineStoryDispla
     title: row.title,
     summary,
     significance: typeof row.significance === 'string' ? row.significance : '',
-    source: row.source,
+    source: publisherName(row.source, row.source_url),
     sourceUrl: row.source_url,
     company:
-      typeof row.company === 'string'
+      !isDiscoverySource(row.source) && typeof row.company === 'string'
         ? row.company
         : extractCompany({ title: row.title, summary, source: row.source }),
     imageUrl: typeof row.image_url === 'string' ? row.image_url : null,
@@ -193,9 +198,14 @@ async function fetchDirectFromSupabase(dateStr: string, limit = 50): Promise<Tim
     if (!res.ok) return [];
     const rows: unknown = await res.json();
     if (!Array.isArray(rows)) return [];
-    return rows
+    const stories = rows
       .map((row) => mapDirectStory(row, dateStr))
       .filter((story): story is TimelineStoryDisplay => story !== null);
+    if (!stories.length) return stories;
+    const matcher = await import('@/lib/benchmarks/news').catch(() => null);
+    return matcher ? stories.map(story => ({
+      ...story, relatedModels: matcher.storyModels(story.title, story.summary),
+    })) : stories;
   } catch (err) {
     console.warn('Client Supabase direct fetch failed:', err);
     return [];
@@ -352,7 +362,9 @@ export function ExploreTabs({
   stories = [],
   initialView = 'latest',
   initialMode = 'highlight',
+  trendDate,
 }: {
+  trendDate?: string;
   stories?: TimelineStoryDisplay[];
   initialView?: 'latest' | 'trending';
   initialMode?: 'highlight' | 'all' | 'foryou';
@@ -360,6 +372,10 @@ export function ExploreTabs({
   const view = initialView;
   const { clientId, user, status: authStatus, openAuth } = useAuth();
   const isSignedIn = authStatus === 'signed-in' && Boolean(user);
+  const reader = useReader(clientId);
+  const {models:followedModels,hidden,read} = reader.state;
+  const [unread,setUnread] = useState(false);
+  const [days,setDays] = useState(7);
   const localVoteSlugs = useVoteMirror(clientId);
 
   const [prevInitialMode, setPrevInitialMode] = useState<'highlight' | 'all' | 'foryou'>(initialMode);
@@ -368,7 +384,8 @@ export function ExploreTabs({
     setPrevInitialMode(initialMode);
     setFeedMode(initialMode);
   }
-  const [prefsOpen, setPrefsOpen] = useState(true);
+  const phone = usePhone();
+  const [prefsOverride, setPrefsOpen] = useState<boolean | null>(null);
   const [prefsError, setPrefsError] = useState('');
   const [prefsSavedNotice, setPrefsSavedNotice] = useState(false);
   const [keywordInput, setKeywordInput] = useState('');
@@ -419,11 +436,12 @@ export function ExploreTabs({
   const followedKeywords = currentFollowing.keywords;
   const forYouMatchMode = currentFollowing.matchMode;
   const hasFollowingPrefs =
-    followedLabs.length > 0 || followedTopics.length > 0 || followedKeywords.length > 0;
+    followedLabs.length > 0 || followedTopics.length > 0 || followedKeywords.length > 0 || followedModels.length > 0;
+  const prefsOpen = prefsOverride ?? !phone;
   const activePrefGroupCount =
     (followedLabs.length > 0 ? 1 : 0) +
     (followedTopics.length > 0 ? 1 : 0) +
-    (followedKeywords.length > 0 ? 1 : 0);
+    (followedKeywords.length > 0 ? 1 : 0) + Number(followedModels.length > 0);
 
   const persistFollowing = (
     nextLabs: string[],
@@ -550,36 +568,19 @@ export function ExploreTabs({
   };
 
   const clearForYouPreferences = () => {
+    reader.change({models:[]});
     persistFollowing([], [], [], 'all');
     setKeywordInput('');
   };
 
-  const matchesForYou = useMemo(() => {
-    return (s: TimelineStoryDisplay) => {
-      if (!hasFollowingPrefs) return true;
-      const checks: boolean[] = [];
-      if (followedLabs.length > 0) {
-        checks.push(
-          followedLabs.some((lab) => {
-            const l = lab.toLowerCase();
-            return (
-              (s.company && s.company.toLowerCase().includes(l)) ||
-              s.title.toLowerCase().includes(l)
-            );
-          }),
-        );
-      }
-      if (followedTopics.length > 0) {
-        checks.push(followedTopics.some((t) => s.topic?.toLowerCase() === t.toLowerCase()));
-      }
-      if (followedKeywords.length > 0) {
-        const haystack = `${s.title} ${s.summary || ''} ${s.company || ''}`.toLowerCase();
-        checks.push(followedKeywords.some((kw) => haystack.includes(kw.toLowerCase())));
-      }
-      if (checks.length === 0) return true;
-      return forYouMatchMode === 'any' ? checks.some(Boolean) : checks.every(Boolean);
-    };
-  }, [hasFollowingPrefs, followedLabs, followedTopics, followedKeywords, forYouMatchMode]);
+  const matchReasons = useCallback((s:TimelineStoryDisplay) =>
+    interests(s,followedLabs,followedTopics,followedKeywords,followedModels),
+    [followedLabs,followedTopics,followedKeywords,followedModels]);
+  const matchesForYou = useCallback((s:TimelineStoryDisplay) => {
+    if (hidden.includes(s.slug)) return false;
+    const groups = matchReasons(s);
+    return !groups.length || (forYouMatchMode === 'any' ? groups.some(g=>g.length) : groups.every(g=>g.length));
+  },[matchReasons,hidden,forYouMatchMode]);
 
   // Find current calendar date in the visitor's local timezone.
   const now = new Date();
@@ -649,7 +650,8 @@ export function ExploreTabs({
 
   // Continuous multi-day stream for All Feed & For You tabs
   const [streamStories, setStreamStories] = useState<TimelineStoryDisplay[]>(stories);
-  const [streamHasMore, setStreamHasMore] = useState<boolean>(stories.length >= 40);
+  const [streamHasMore, setStreamHasMore] = useState(true);
+  const [streamError,setStreamError]=useState(false);
   const [isLoadingStream, setIsLoadingStream] = useState<boolean>(false);
 
   // Progressive batch loading for All Feed / For You (Loads 15 items initially, +15 on scroll)
@@ -674,6 +676,20 @@ export function ExploreTabs({
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const chooseFeed = (value: 'highlight' | 'all' | 'foryou') => {
+    if (view === 'latest') {
+      const url = new URL(window.location.href);
+      url.hash = '';
+      if (value === 'highlight') url.searchParams.delete('mode');
+      else url.searchParams.set('mode', String(value));
+      window.history.replaceState(null, '', url);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    setFeedMode(value);
+    setVisibleAllFeedCount(15);
+    setUnread(false);
+  };
+
   const resetFeedBatch = <T,>(setValue: (value: T) => void, value: T) => {
     setValue(value);
     setVisibleAllFeedCount(10);
@@ -686,7 +702,7 @@ export function ExploreTabs({
 
     const loadTrendingStories = async () => {
       try {
-        const response = await fetch('/api/stories?limit=200', { signal: controller.signal });
+        const response = await fetch('/api/stories?window=30', { signal: controller.signal });
         if (!response.ok) {
           throw new Error(`Trending stories request failed with status ${response.status}`);
         }
@@ -724,13 +740,15 @@ export function ExploreTabs({
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
       const insideMobile = mobileSearchWrapRef.current?.contains(target) ?? false;
+      if (target instanceof Element && target.closest('.ex-mobile-search-toggle, .ex-header-icon-btn')) return;
       const insideDesktop = desktopSearchWrapRef.current?.contains(target) ?? false;
       if (isSearchOpen && !insideMobile && !insideDesktop && !searchQuery.trim()) {
         setIsSearchOpen(false);
       }
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    // Wait until the tapped control receives its click before removing the search row.
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
   }, [isSearchOpen, searchQuery]);
 
   // Focus whichever search input is actually visible at the current width.
@@ -955,23 +973,6 @@ export function ExploreTabs({
     }
   }, [view, selectedDateKey, feedMode, dateHighlightsCache, dateAllCache]);
 
-  // Exact total available feed dispatches for the active date
-  const totalFeedCount = useMemo(() => {
-    if (dateAllCache[selectedDateKey] && dateAllCache[selectedDateKey].length > 0) {
-      return dateAllCache[selectedDateKey].length;
-    }
-    if (dateHighlightsCache[selectedDateKey]) {
-      return dateHighlightsCache[selectedDateKey].total;
-    }
-    const ssrMatches = stories.filter((s) => {
-      const matchYear = String(s.year) === selectedYear;
-      const matchMonth = s.month.toLowerCase() === selectedMonth.toLowerCase();
-      const matchDay = String(s.day).replace(/^0/, '') === String(selectedDay).replace(/^0/, '');
-      return matchYear && matchMonth && matchDay;
-    });
-    return ssrMatches.length;
-  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, selectedYear, selectedMonth, selectedDay]);
-
   const daysWithStories = useMemo(() => {
     const set = new Set<string>();
     for (const s of stories) {
@@ -1086,11 +1087,11 @@ export function ExploreTabs({
         if (selectedDateFilter === 'today') {
           continuous = continuous.filter((s) => s.date === todayIso);
         } else if (selectedDateFilter === '7d') {
-          const d7 = new Date(now.getTime() - 7 * 86400_000);
+          const d7 = new Date(now.getTime() - 6 * 86400_000);
           const d7Iso = `${d7.getUTCFullYear()}-${pad(d7.getUTCMonth() + 1)}-${pad(d7.getUTCDate())}`;
           continuous = continuous.filter((s) => s.date >= d7Iso);
         } else if (selectedDateFilter === '30d') {
-          const d30 = new Date(now.getTime() - 30 * 86400_000);
+          const d30 = new Date(now.getTime() - 29 * 86400_000);
           const d30Iso = `${d30.getUTCFullYear()}-${pad(d30.getUTCMonth() + 1)}-${pad(d30.getUTCDate())}`;
           continuous = continuous.filter((s) => s.date >= d30Iso);
         } else if (selectedDateFilter.startsWith('m:')) {
@@ -1104,7 +1105,7 @@ export function ExploreTabs({
       if (feedMode === 'foryou') {
         continuous = continuous.filter(matchesForYou);
       }
-      continuous = continuous.filter(readyForFeed);
+      continuous = continuous.filter(s => readyForFeed(s) && (!unread || !read.includes(s.slug)));
       const dedupedStream = continuous.length > 0 ? deduplicateStories(continuous) : [];
       dedupedStream.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       return {
@@ -1130,7 +1131,7 @@ export function ExploreTabs({
       }
     }
 
-    const dayList = rawList.length > 0 ? applyFilters(rawList) : [];
+    const dayList = rawList.length > 0 ? applyFilters(rawList.filter(readyForFeed)) : [];
     const dedupedDayStories = dayList.length > 0 ? deduplicateStories(dayList) : [];
 
     // Highlight stories (prioritize dateHighlightsCache if available)
@@ -1148,14 +1149,15 @@ export function ExploreTabs({
       highlightStories: highlights,
       displayedStories: highlights,
     };
-  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, streamStories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, selectedDateFilter, searchQuery, feedMode, matchesForYou]);
+  }, [dateAllCache, dateHighlightsCache, selectedDateKey, stories, streamStories, selectedYear, selectedMonth, selectedDay, selectedTopic, selectedCompany, selectedDateFilter, searchQuery, feedMode, matchesForYou, unread, read]);
 
   const loadMoreStream = useCallback(async () => {
     if (isLoadingStream || !streamHasMore) return;
     setIsLoadingStream(true);
     try {
-      const res = await fetch(`/api/stories?offset=${streamStories.length}&limit=40`);
-      if (!res.ok) return;
+      const res = await fetch('/api/stories?window=30');
+      if (!res.ok) throw new Error('Could not load more stories');
+      setStreamError(false);
       const data = (await res.json()) as { stories?: TimelineStoryDisplay[]; hasMore?: boolean };
       if (Array.isArray(data.stories) && data.stories.length > 0) {
         setStreamStories((prev) => {
@@ -1174,11 +1176,18 @@ export function ExploreTabs({
       }
       setStreamHasMore(Boolean(data.hasMore));
     } catch {
-      // Ignore transient network errors on scroll
+      setStreamError(true);
     } finally {
       setIsLoadingStream(false);
     }
-  }, [isLoadingStream, streamHasMore, streamStories.length]);
+  }, [isLoadingStream, streamHasMore]);
+
+  const requestedWindow = useRef(false);
+  useEffect(()=>{
+    if(view!=='latest'||requestedWindow.current)return;
+    requestedWindow.current=true;
+    void loadMoreStream();
+  },[loadMoreStream,view]);
 
   // Infinite scroll IntersectionObserver: loads +15 items and fetches older dates when near end
   useEffect(() => {
@@ -1211,6 +1220,8 @@ export function ExploreTabs({
   }, [feedMode, allDayStories.length, visibleAllFeedCount, streamHasMore, loadMoreStream]);
 
   // Steppers that cleanly cross month and year boundaries
+  const previous = useVisits(view==='latest' && feedMode==='foryou' && !streamHasMore,clientId,streamStories,reader);
+  useResume(view==='latest' && feedMode==='all' && !hasActiveFilters && !unread,clientId,allDayStories,visibleAllFeedCount,setVisibleAllFeedCount,streamHasMore && !streamError);
   const handlePrevDay = () => {
     const curDay = parseInt(selectedDay, 10);
     if (curDay > 1) {
@@ -1269,52 +1280,13 @@ export function ExploreTabs({
     resetFeedBatch(setSelectedDay, defaultDay);
   };
 
-  // Monthly bounds calculation (current calendar month)
-  const monthBounds = useMemo(() => {
-    const mIdx = MONTHS.findIndex((m) => m.name.toLowerCase() === defaultMonth.toLowerCase());
-    const monthNum = mIdx >= 0 ? mIdx : 11;
-    const yNum = parseInt(defaultYear, 10) || 2026;
-    const startDate = new Date(yNum, monthNum, 1, 0, 0, 0, 0);
-    const endDate = new Date(yNum, monthNum + 1, 1, 0, 0, 0, 0);
-    return { startDate, endDate };
-  }, [defaultYear, defaultMonth]);
-
-  const monthRangeStr = useMemo(() => {
-    const fullMonth =
-      MONTHS[monthBounds.startDate.getMonth()]?.fullName || defaultMonth;
-    return `${fullMonth} ${monthBounds.startDate.getFullYear()}`;
-  }, [monthBounds, defaultMonth]);
-
-  // Trending items computed ONLY when view === 'trending'
+  const today = trendDate ?? now.toISOString().slice(0,10);
   const trendingStories = useMemo(() => {
     if (view !== 'trending') return [];
-
-    const startTime = monthBounds.startDate.getTime();
-    const endTime = monthBounds.endDate.getTime();
-
-    // Include all stories from this month (upvotes + multi-outlet buzz)
-    let list = trendingFeedStories.filter((s) => {
-      let storyTime: number;
-      if (s.date && s.date.includes('-')) {
-        const [y, m, d] = s.date.split('-').map(Number);
-        storyTime = new Date(y, m - 1, d, 12, 0, 0).getTime();
-      } else {
-        const mIdx = MONTHS.findIndex((m) => m.name.toLowerCase() === (s.month || '').toLowerCase());
-        const dNum = parseInt(s.day, 10) || 1;
-        const yNum = parseInt(s.year, 10) || 2026;
-        storyTime = new Date(yNum, mIdx >= 0 ? mIdx : 10, dNum, 12, 0, 0).getTime();
-      }
-      return storyTime >= startTime && storyTime < endTime;
-    });
-
-    // If this month has no stories yet (e.g. local dev seed data or start of month),
-    // fall back to the most recent available stories so Trending is never blank.
-    if (list.length === 0 && trendingFeedStories.length > 0) {
-      list = trendingFeedStories;
-    }
-
-    // Deduplicate and compute multi-outlet coverage buzz
-    list = deduplicateStories(list);
+    let list = deduplicateStories(trendingFeedStories.filter(s=>{
+      const age=(Date.parse(today)-Date.parse(s.date))/86400000;
+      return age>=0 && age<days;
+    }));
 
     if (selectedCompany !== 'all') {
       list = list.filter((s) => s.company?.toLowerCase() === selectedCompany.toLowerCase());
@@ -1336,17 +1308,10 @@ export function ExploreTabs({
 
     return list
       .filter(readyForFeed)
-      .sort((a, b) => {
-        const aVotes = (a.upvoteCount ?? 0) + (localVoteSlugs.has(a.slug) ? 1 : 0);
-        const bVotes = (b.upvoteCount ?? 0) + (localVoteSlugs.has(b.slug) ? 1 : 0);
-        const aScore = aVotes * 25 + scoreDigestStory(a);
-        const bScore = bVotes * 25 + scoreDigestStory(b);
-        const diff = bScore - aScore;
-        if (diff !== 0) return diff;
-        return (b.date || '').localeCompare(a.date || '');
-      })
+      .map(story=>({...story, ranking:trend(story,today)}))
+      .sort((a,b)=>b.ranking.score-a.ranking.score || b.date.localeCompare(a.date))
       .slice(0, 15);
-  }, [view, trendingFeedStories, monthBounds, localVoteSlugs, selectedCompany, selectedTopic, searchQuery]);
+  }, [view, trendingFeedStories, today,days, selectedCompany, selectedTopic, searchQuery]);
 
   const activeFilterCount =
     Number(selectedCompany !== 'all') +
@@ -1354,7 +1319,7 @@ export function ExploreTabs({
     Number(view === 'latest' && feedMode !== 'highlight' && selectedDateFilter !== 'all');
 
   return (
-    <div className="ex-root">
+    <div className="ex-root" data-feed={view === 'trending' ? 'trending' : feedMode}>
       {/* Pinned Sticky Header */}
       <div className="ex-header-sticky">
         <header className="ex-top topbar archive-topbar">
@@ -1380,6 +1345,7 @@ export function ExploreTabs({
                   }
                 }}
                 aria-label="Toggle search"
+                aria-expanded={isSearchOpen}
               >
                 <Search size={15} />
               </button>
@@ -1394,7 +1360,7 @@ export function ExploreTabs({
                 ref={mobileSearchInputRef}
                 type="text"
                 autoFocus
-                placeholder="Search dispatches, companies..."
+                placeholder="Search news or companies"
                 value={searchQuery}
                 onChange={(e) => resetFeedBatch(setSearchQuery, e.target.value)}
                 onKeyDown={(e) => {
@@ -1438,7 +1404,7 @@ export function ExploreTabs({
                   role="tab"
                   aria-selected={feedMode === 'highlight'}
                   className={`ex-mobile-feed-pill ${feedMode === 'highlight' ? 'is-active' : ''}`}
-                  onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
+                  onClick={() => chooseFeed('highlight')}
                 >
                   Highlight
                 </button>
@@ -1447,10 +1413,7 @@ export function ExploreTabs({
                   role="tab"
                   aria-selected={feedMode === 'all'}
                   className={`ex-mobile-feed-pill ${feedMode === 'all' ? 'is-active' : ''}`}
-                  onClick={() => {
-                    resetFeedBatch(setFeedMode, 'all');
-                    setVisibleAllFeedCount(15);
-                  }}
+                  onClick={() => chooseFeed('all')}
                 >
                   All Feed
                 </button>
@@ -1459,10 +1422,7 @@ export function ExploreTabs({
                   role="tab"
                   aria-selected={feedMode === 'foryou'}
                   className={`ex-mobile-feed-pill ${feedMode === 'foryou' ? 'is-active' : ''}`}
-                  onClick={() => {
-                    resetFeedBatch(setFeedMode, 'foryou');
-                    setVisibleAllFeedCount(15);
-                  }}
+                  onClick={() => chooseFeed('foryou')}
                 >
                   For You
                 </button>
@@ -1478,7 +1438,7 @@ export function ExploreTabs({
                     type="button"
                     className={`ex-tab global-nav-link ${feedMode === 'highlight' ? 'active' : ''}`}
                     aria-current={feedMode === 'highlight' ? 'page' : undefined}
-                    onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
+                    onClick={() => chooseFeed('highlight')}
                   >
                     Highlight
                   </button>
@@ -1486,10 +1446,7 @@ export function ExploreTabs({
                     type="button"
                     className={`ex-tab global-nav-link ${feedMode === 'all' ? 'active' : ''}`}
                     aria-current={feedMode === 'all' ? 'page' : undefined}
-                    onClick={() => {
-                      resetFeedBatch(setFeedMode, 'all');
-                      setVisibleAllFeedCount(15);
-                    }}
+                    onClick={() => chooseFeed('all')}
                   >
                     All Feed
                   </button>
@@ -1497,10 +1454,7 @@ export function ExploreTabs({
                     type="button"
                     className={`ex-tab global-nav-link ${feedMode === 'foryou' ? 'active' : ''}`}
                     aria-current={feedMode === 'foryou' ? 'page' : undefined}
-                    onClick={() => {
-                      resetFeedBatch(setFeedMode, 'foryou');
-                      setVisibleAllFeedCount(15);
-                    }}
+                    onClick={() => chooseFeed('foryou')}
                   >
                     For You
                   </button>
@@ -1532,6 +1486,7 @@ export function ExploreTabs({
               <Link href="/benchmarks" prefetch={false} className="ex-tab global-nav-link">
                 Benchmarks
               </Link>
+              <Link href="/events" prefetch={false} className="ex-tab global-nav-link">Events</Link>
             </nav>
           </div>
 
@@ -1606,17 +1561,14 @@ export function ExploreTabs({
             <div className="ex-subtoolbar-inner">
               <div className={`ex-subtoolbar-left ${view === 'trending' || (view === 'latest' && feedMode !== 'highlight') ? 'is-trending' : ''}`}>
                 {view === 'trending' && (
-                  <div className="ex-week-range-control" aria-label={`This month: ${monthRangeStr}`}>
-                    <TrendingUp size={14} className="ex-week-range-icon" aria-hidden="true" />
-                    <span className="ex-week-range-label">This Month</span>
-                    <span className="ex-week-range-divider" aria-hidden="true" />
-                    <time className="ex-week-range-dates">{monthRangeStr}</time>
-                  </div>
+                  <div className="nb-reader nb-tools" aria-label="Trending period">
+                {[1,7,30].map(n=><button key={n} aria-pressed={days===n} onClick={()=>setDays(n)}>{n===1?'Today':n+' days'}</button>)}
+              </div>
                 )}
                 {view === 'latest' && feedMode === 'all' && (
                   <div className="ex-week-range-control">
                     <Layers size={14} className="ex-week-range-icon" aria-hidden="true" />
-                    <span className="ex-week-range-label">All Dates</span>
+                    <span className="ex-week-range-label">Recent</span>
                     <span className="ex-week-range-divider" aria-hidden="true" />
                     <span className="ex-week-range-dates">Newest First</span>
                   </div>
@@ -1630,10 +1582,10 @@ export function ExploreTabs({
                         <span className="ex-week-range-divider" aria-hidden="true" />
                         <button
                           type="button"
-                          onClick={() => setPrefsOpen((prev) => !prev)}
+                          onClick={() => setPrefsOpen(!prefsOpen)}
                           style={{ background: 'none', border: 'none', color: 'var(--fg)', fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                         >
-                          {prefsOpen ? 'Hide Preferences' : 'Edit Preferences'}
+                          {prefsOpen ? 'Close' : 'Preferences'}
                         </button>
                       </>
                     )}
@@ -1928,34 +1880,31 @@ export function ExploreTabs({
 
       {/* Main Body */}
       <main className="ex-body">
-        {view === 'latest' && (
-          <div className="ex-page-heading">
-            <h1>
-              {feedMode === 'all'
-                ? 'All AI News'
-                : feedMode === 'foryou'
-                  ? 'For You'
-                  : 'Latest AI News'}
-            </h1>
-            <p>
-              {feedMode === 'all'
-                ? 'Continuous chronological stream across all dates.'
-                : feedMode === 'foryou'
-                  ? 'Personalized AI news based on your followed labs and topics.'
-                  : 'Recent launches, research, and developments from across AI.'}
-            </p>
+        {view === 'latest' && (feedMode === 'highlight' ? (
+          <div className="nb-highlight-heading">
+            <h1>Highlights</h1>
+            {!isLoadingHighlights && highlightStories.length > 0 && <Briefing stories={highlightStories}/>}
           </div>
-        )}
+        ) : (
+          <div className="ex-page-heading">
+            <h1>{feedMode === 'all' ? 'All AI News' : 'For You'}</h1>
+            <p>{feedMode === 'all'
+              ? 'Latest stories first. Open an article or mark it read to update your list.'
+              : 'Personalized AI news based on your followed labs and topics.'}</p>
+          </div>
+        ))}
         {view === 'trending' && (
           <div className="ex-page-heading">
             <h1>Trending AI News</h1>
-            <p>Top stories gaining attention this month.</p>
+            <p>Ranked by freshness, coverage, editorial relevance and votes. Dates use UTC.</p>
           </div>
         )}
 
         {view === 'latest' && feedMode === 'foryou' && authStatus !== 'loading' && (
           prefsOpen ? (
             <div className="ex-following-bar" aria-label="Personalize your feed" aria-busy={savingPrefs}>
+              <p>Choose the labs, topics or models you want to follow. Use keywords for specific interests.</p>
+              <ModelInterests store={reader}/>
               {isSignedIn && refreshFailed && <span role="status">Couldn’t refresh your account. Showing the last available preferences.</span>}
               {currentFollowing.pending && !prefsError && !savingPrefs && <span role="status">Unsynced changes. Save to use these preferences on your other devices.</span>}
               <div className="ex-following-row">
@@ -2068,6 +2017,7 @@ export function ExploreTabs({
                   <span className="ex-following-empty">All AI news (no filters set)</span>
                 ) : (
                   <>
+                    {followedModels.map(id=><span key={id} className="ex-following-pill is-active">{id.split('/').at(-1)}</span>)}
                     {followedLabs.map((lab) => (
                       <span key={`lab-${lab}`} className="ex-following-pill is-active">
                         {lab}
@@ -2108,7 +2058,7 @@ export function ExploreTabs({
 
         {/* 1. LATEST VIEW: The Two-Tab Highlight vs All Feed */}
         {view === 'latest' && (
-          <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
+          <div className="reading-shell" style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
             {isLoadingHighlights && feedMode === 'highlight' ? (
               <div className="ex-date-loading-state" aria-live="polite" aria-busy="true">
                 <NeubenchSpinner size={46} strokeWidth={4.5} />
@@ -2159,31 +2109,6 @@ export function ExploreTabs({
               <>
                 {feedMode === 'highlight' ? (
                   <div className="ex-highlight-view">
-                    {/* 1. Header Banner */}
-                    <div className="ex-highlight-view-header">
-                      <div className="ex-highlight-header-left">
-                        <div className="ex-bluf-badge">
-                          <Zap size={13} className="ex-bluf-zap-icon" />
-                          <span>Daily briefing</span>
-                        </div>
-                        <h2 className="ex-highlight-view-title">
-                          AI highlights for {isToday ? 'Today' : `${selectedMonth} ${selectedDay}, ${selectedYear}`}
-                        </h2>
-                      </div>
-                      <div className="ex-highlight-header-right">
-                        {totalFeedCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => resetFeedBatch(setFeedMode, 'all')}
-                            className="ex-bluf-stream-btn"
-                          >
-                            <span>Full Stream ({totalFeedCount})</span>
-                            <ArrowRight size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
                     {(() => {
                       const topFive = highlightStories.slice(0, 5);
                       if (topFive.length === 0) return null;
@@ -2192,13 +2117,12 @@ export function ExploreTabs({
                         <div className="ex-highlight-panels-list" aria-label="AI highlights">
                           {topFive.map((story, idx) => {
                             const cleanTitle = cleanTitleEditorial(story.title);
-                            const entity = detectRealEntityEditorial(story.title, story.company);
                             const topic = story.topic || 'Products';
                             const summary = resolveCardSummary(story);
                             const isLast = idx === topFive.length - 1;
 
                             return (
-                              <article key={story.id || idx} className={`ex-highlight-panel-item ${idx === 0 ? 'is-lead' : ''}`}>
+                              <article id={'brief-'+idx} key={story.id || idx} className={`ex-highlight-panel-item ${idx === 0 ? 'is-lead' : ''}`}>
                                 <div className="ex-panel-rail">
                                   <span className={`ex-panel-step-num ${idx === 0 ? 'is-lead-step' : ''}`}>
                                     {String(idx + 1).padStart(2, '0')}
@@ -2207,26 +2131,13 @@ export function ExploreTabs({
                                 </div>
 
                                 <div className={`ex-panel-card ${idx === 0 ? 'is-lead-card' : ''}`}>
-                                  <div className="ex-panel-meta-row">
-                                    <span className={`ex-tag ex-tag-topic ex-topic-${getTopicSlug(topic)}`}>
-                                      <span className="ex-tag-dot" />
-                                      {topic}
-                                    </span>
-                                    {entity && (
-                                      <span className={`ex-tag ex-tag-entity ex-entity-${getEntitySlug(entity)}`}>
-                                        {entity}
-                                      </span>
-                                    )}
-                                    <span className="ex-panel-date">
-                                      {story.date || `${selectedMonth} ${selectedDay}, ${selectedYear}`}
-                                    </span>
-                                  </div>
-
-                                  <h3 className="ex-panel-title">
+                                  <h2 className="ex-panel-title">
                                     <span>{cleanTitle}</span>
-                                  </h3>
+                                  </h2>
 
-                                  {summary && <p className="ex-panel-summary">{summary}</p>}
+                                  <ReadingSummary text={summary}/>
+                                    <Context story={story} archive={streamStories}/>
+                        <StoryModels models={story.relatedModels} />
                                     <div className="ex-panel-footer">
                                       <div className="ex-panel-footer-links">
                                         {story.sourceUrl && (
@@ -2236,11 +2147,11 @@ export function ExploreTabs({
                                             rel="noopener noreferrer"
                                             className="ex-panel-read-link"
                                           >
-                                            <span>Read original article</span>
+                                            <span>Read original</span>
                                             <ArrowRight size={13} />
                                           </a>
                                         )}
-                                        {isModelStoryForBenchmarks(story) && (
+                                        {!story.relatedModels?.length && isModelStoryForBenchmarks(story) && (
                                           <Link href="/benchmarks" className="ex-panel-bench-link">
                                             <BarChart2 size={13} aria-hidden="true" />
                                             <span>Compare Benchmarks</span>
@@ -2261,31 +2172,20 @@ export function ExploreTabs({
                       );
                     })()}
 
-                    {/* 4. Switcher Callout to All Feed */}
-                    {totalFeedCount > 5 && (
-                      <div className="ex-highlight-stream-callout">
-                        <span>Looking for the complete chronological stream?</span>
-                        <button
-                          type="button"
-                          onClick={() => resetFeedBatch(setFeedMode, 'all')}
-                          className="ex-highlight-stream-link"
-                        >
-                          <span>Switch to All Feed ({totalFeedCount} dispatches)</span>
-                          <ArrowRight size={13} />
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   /* ========================================================
                      ALL FEED / FOR YOU MODE: Continuous Chronological Stream
                      ======================================================== */
-                  <div className="ex-allfeed-view">
+                  <div className={reader.state.compact?'ex-allfeed-view nb-compact':'ex-allfeed-view'}>
+                    <FeedTools store={reader} unread={unread} setUnread={setUnread} personal={feedMode==='foryou'} stories={allDayStories} previous={previous}/>
+                    {streamError && <button className="nb-load" disabled={isLoadingStream} onClick={()=>void loadMoreStream()}>Earlier stories unavailable · Retry</button>}
+                    {isLoadingStream && <p role="status">Checking the last 30 days…</p>}
                     {allDayStories.length === 0 ? (
                       <div className="ex-empty" style={{ margin: '40px auto' }}>
                         <Sparkles size={36} style={{ opacity: 0.45, marginBottom: 14 }} />
                         <h3>
-                          {feedMode === 'foryou'
+                          {unread ? 'No unread matches in loaded stories' : feedMode === 'foryou'
                             ? 'No stories match your preferences yet'
                             : hasActiveFilters
                               ? 'No dispatches match your filters'
@@ -2339,15 +2239,15 @@ export function ExploreTabs({
 
                           return (
                             <>
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 4px 12px', fontSize: '0.8rem', color: 'var(--muted)', flexWrap: 'wrap', gap: 8 }}>
+                              <div className="reading-count" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 4px 12px', fontSize: '0.8rem', color: 'var(--muted)', flexWrap: 'wrap', gap: 8 }}>
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                                   <span>
-                                    Showing {Math.min(visibleAllFeedCount, allDayStories.length)} of {allDayStories.length} dispatches{streamHasMore ? '+' : ''} across all dates
+                                    Showing {Math.min(visibleAllFeedCount, allDayStories.length)} of {allDayStories.length} stories{streamHasMore ? '+' : ''}
                                   </span>
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => resetFeedBatch(setFeedMode, 'highlight')}
+                                  onClick={() => chooseFeed('highlight')}
                                   style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                 >
                                   <Sparkles size={12} />
@@ -2363,7 +2263,8 @@ export function ExploreTabs({
                                   const isLast = idx === pagedAllDayStories.length - 1;
 
                                   return (
-                                    <article key={story.id || idx} className="ex-timeline-panel-item">
+                                    <article id={'feed-'+story.slug} data-feed-slug={story.slug} key={story.id || idx} className="ex-timeline-panel-item"
+                                      onClickCapture={e=>{if ((e.target as Element).closest('a[target="_blank"]') && !read.includes(story.slug)) reader.change({read:[story.slug,...read].slice(0,3000)})}}>
                                       {/* Date Rail (OUTSIDE the panel card) */}
                                       <div className="ex-timeline-rail">
                                         <div className="ex-timeline-date-badge">
@@ -2392,12 +2293,10 @@ export function ExploreTabs({
                                           <span>{cleanTitle}</span>
                                         </h3>
 
-                                        {cleanSummary && (
-                                          <p className="ex-panel-summary">
-                                            {cleanSummary}
-                                          </p>
-                                        )}
+                                        <ReadingSummary text={cleanSummary}/>
 
+                                        <StoryControls store={reader} story={story} fresh={feedMode==='foryou' && !!previous.length && story.date>=previous[0] && !previous.includes(story.slug)} reasons={feedMode==='foryou'?matchReasons(story).flat():undefined}/>
+                        <StoryModels models={story.relatedModels} />
                                         <div className="ex-panel-footer">
                                           <div className="ex-panel-footer-links">
                                             {story.sourceUrl && (
@@ -2407,11 +2306,11 @@ export function ExploreTabs({
                                                 rel="noopener noreferrer"
                                                 className="ex-panel-read-link"
                                               >
-                                                <span>Read original article</span>
+                                                <span>Read original</span>
                                                 <ArrowRight size={13} />
                                               </a>
                                             )}
-                                            {isModelStoryForBenchmarks(story) && (
+                                            {!story.relatedModels?.length && isModelStoryForBenchmarks(story) && (
                                               <Link href="/benchmarks" className="ex-panel-bench-link">
                                                 <BarChart2 size={13} aria-hidden="true" />
                                                 <span>Compare Benchmarks</span>
@@ -2459,10 +2358,12 @@ export function ExploreTabs({
                                     )}
                                   </button>
                                 </div>
+                              ) : streamHasMore && !streamError && allDayStories.length>=10 ? (
+                                <button className="nb-load" disabled={isLoadingStream} onClick={()=>void loadMoreStream()}>Load earlier stories</button>
                               ) : allDayStories.length > 10 ? (
                                 <div className="ex-feed-completed-badge">
                                   <span className="ex-feed-completed-check">✓</span>
-                                  <span>You have caught up with all {allDayStories.length} dispatches for {selectedMonth} {selectedDay}, {selectedYear}</span>
+                                  <span>You’ve reached the end of the loaded stories</span>
                                 </div>
                               ) : null}
                             </>
@@ -2479,7 +2380,7 @@ export function ExploreTabs({
 
         {/* 2. TRENDING VIEW: Weekly Top */}
         {view === 'trending' && (
-          <div style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
+          <div className="reading-shell" style={{ maxWidth: 1360, margin: '0 auto', padding: '0 20px' }}>
             {trendingFetchStatus === 'loading' ? (
               <div className="ex-empty ex-trending-empty" role="status" aria-live="polite" aria-busy="true">
                 <NeubenchSpinner size={24} strokeWidth={4.5} />
@@ -2560,12 +2461,14 @@ export function ExploreTabs({
                         <span>{cleanTitle}</span>
                       </h3>
 
-                      {cleanSummary && (
-                        <p className="ex-panel-summary">
-                          {cleanSummary}
-                        </p>
-                      )}
+                      <ReadingSummary text={cleanSummary}/>
 
+                      <div className="nb-reader">
+                        <span>{attribution(story.title, story.sourceUrl)}</span>
+                        <p><strong>Why it’s trending</strong> · {story.ranking.reason}</p>
+                        <Sources story={story}/>
+                      </div>
+                        <StoryModels models={story.relatedModels} />
                       <div className="ex-panel-footer">
                         <div className="ex-panel-footer-links">
                           {story.sourceUrl && (
@@ -2575,11 +2478,11 @@ export function ExploreTabs({
                               rel="noopener noreferrer"
                               className="ex-panel-read-link"
                             >
-                              <span>Read original article</span>
+                              <span>Read original</span>
                               <ArrowRight size={13} />
                             </a>
                           )}
-                          {isModelStoryForBenchmarks(story) && (
+                          {!story.relatedModels?.length && isModelStoryForBenchmarks(story) && (
                             <Link href="/benchmarks" className="ex-panel-bench-link">
                               <BarChart2 size={13} aria-hidden="true" />
                               <span>Compare Benchmarks</span>

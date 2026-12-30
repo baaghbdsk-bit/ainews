@@ -1,4 +1,6 @@
 import { isFullOverview, resolveCardSummary } from '../overview';
+import { reviewArticle } from './editorial';
+import { articleHost, publisherName } from '../publisher';
 import { FEEDS, loadFeed, AI_NEWS_TAG, type Story } from './fetch-ai-news';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath, revalidateTag } from 'next/cache';
@@ -11,7 +13,7 @@ import { extractArticle, fetchLeadImage } from './extract-article';
 import { submitToIndexNow } from '@/lib/seo/indexnow';
 import { extractiveSummary, summarizeArticle } from './summarize';
 import { llmEnabled } from './llm';
-import { areDuplicateStories, deduplicateStories } from '@/lib/story-dedup';
+import { areDuplicateStories } from '@/lib/story-dedup';
 import { scoreDigestStory } from '@/lib/digest-priority';
 import type { StoryDisplay } from '@/lib/timeline-shared';
 import type { Database } from '@/lib/supabase/types';
@@ -30,7 +32,7 @@ const DEFAULT_ENRICH_LIMIT = 25;
 // attempts.
 const SUMMARIZE_CONCURRENCY = 1;
 const DEFAULT_SUMMARIZE_LIMIT = 25;
-const SUMMARY_RETRY_LIMIT = 4;
+const SUMMARY_RETRY_LIMIT = 2;
 
 // Lead images: pages are fetched in parallel (bounded), and a row that genuinely
 // has no image drops out of the queue after a couple of tries.
@@ -60,6 +62,8 @@ function sleep(ms: number): Promise<void> {
 type Client = SupabaseClient<Database>;
 
 type StoryInsert = {
+  body: string;
+  deck: string;
   slug: string;
   title: string;
   summary: string;
@@ -84,6 +88,8 @@ function getSupabase(): Client {
 
 export interface IngestResult {
   fetched: number;
+  held: number;
+  checked: number;
   newItems: number;
   existing: number;
   enriched: number;
@@ -274,6 +280,11 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
   const supabase = getSupabase();
 
   let fetched = 0;
+  let held = 0;
+  let checked = 0;
+  let existingCount = 0;
+  let rateLimited = false;
+  const budget = options.enrichLimit ?? enrichLimitFromEnv();
   let newItems = 0;
   const insertedSlugs: string[] = [];
   // Lead images seen in this run's feeds, keyed by canonical URL. Used to fill
@@ -331,6 +342,8 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
       errors.push(`Failed to read existing stories: ${existingErr.message}`);
       return {
         fetched,
+        checked,
+        held,
         newItems: 0,
         existing: 0,
         enriched: 0,
@@ -349,35 +362,97 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
     const existingSlugs = new Set<string>(
       existing.map((r) => r.slug),
     );
-    const toInsert = deduplicateStories(unique).filter((s) => {
-      if (existingUrls.has(canonicalizeUrl(s.source_url))) return false;
-      if (existingSlugs.has(s.slug)) return false;
-      return !existing.some((ex) => {
-        if (!ex.title || !ex.event_date || !s.event_date) return false;
-        const diffDays = Math.abs(
-          (new Date(ex.event_date).getTime() - new Date(s.event_date).getTime()) / (1000 * 60 * 60 * 24)
-        );
-        return diffDays <= 2 && areDuplicateStories({ title: ex.title, event_date: ex.event_date }, s);
-      });
-    });
+    const toInsert = unique.filter(s =>
+      !existingUrls.has(canonicalizeUrl(s.source_url)) && !existingSlugs.has(s.slug));
+    existingCount = fetched - toInsert.length;
 
-    // 4. Insert only the new rows (service role bypasses RLS). The company
-    //    label is derived once here; enrichStories re-derives it with the body
-    //    after extraction, mirroring what read-time extraction used to do.
-    const candidateRows: StoryInsert[] = toInsert.map((s) => ({
-      slug: s.slug,
-      title: s.title,
-      summary: s.summary,
-      significance: s.significance,
-      company: extractCompany({ title: s.title, summary: s.summary, source: s.source }) ?? null,
-      source: s.source,
-      source_url: s.source_url,
-      image_url: s.image_url ?? null,
-      topic: s.topic,
-      event_date: s.event_date,
-      status: 'published',
-      published_at: s.published_at ?? null,
-    }));
+    const candidateRows: StoryInsert[] = [];
+    const byPublisher = new Map<string, typeof existing>();
+    for (const item of existing) {
+      const host = articleHost(item.source_url);
+      if (!host) continue;
+      const rows = byPublisher.get(host) ?? [];
+      rows.push(item);
+      byPublisher.set(host, rows);
+    }
+    const holds: Database['public']['Tables']['news_review_candidates']['Insert'][] = [];
+    const pending = new Set<string>();
+    // Keep prior editorial decisions intact and let new candidates advance through the budget.
+    for (let start = 0; start < toInsert.length; start += 25) {
+      const keys = toInsert.slice(start, start + 25).map(s => 'feed:' + s.slug);
+      const { data, error } = await supabase.from('news_review_candidates')
+        .select('dedupe_key,review_status,approved_for_publishing').in('dedupe_key', keys);
+      if (error) {
+        errors.push('Could not check editorial holds: ' + error.message);
+        keys.forEach(key => pending.add(key));
+      } else {
+        for (const row of data) {
+          if (row.review_status !== 'approved' || !row.approved_for_publishing) pending.add(row.dedupe_key);
+        }
+      }
+    }
+    const batch = toInsert.filter(s => !pending.has('feed:' + s.slug))
+      .sort((a,b) => b.event_date.localeCompare(a.event_date) ||
+        Number(Boolean(articleHost(b.source_url))) - Number(Boolean(articleHost(a.source_url))))
+      .slice(0, budget);
+    checked = batch.length;
+    let next = 0;
+    async function verifyNext() {
+      while (next < batch.length) {
+        const item = batch[next++];
+        const result = await extractArticle(item.source_url, item.title);
+        if (result.status === 'rate-limited') {
+          rateLimited = true;
+          continue;
+        }
+        const url = result.status === 'ok' ? result.finalUrl : item.source_url;
+        const review = result.status === 'ok' ? reviewArticle(item.title, url, result.article.body) : null;
+        if (result.status !== 'ok' || !review?.accepted) {
+          const reasons = review?.reasons ?? ['article-unavailable-or-mismatched'];
+          holds.push({
+            dedupe_key: 'feed:' + item.slug, headline: item.title,
+            original_url: articleHost(url) ? url : null,
+            publisher: articleHost(url) ? publisherName('', url) : null,
+            google_news_url: new URL(item.source_url).hostname === 'news.google.com' ? item.source_url : null,
+            validation_status: 'held', hold_reason: reasons[0], reasons,
+            source_evidence: { score: review?.score ?? 0, feed: item.source },
+          });
+          continue;
+        }
+        const canonical = canonicalizeUrl(url);
+        if (existingUrls.has(canonical) || existingSlugs.has(item.slug)) {
+          existingCount++;
+          continue;
+        }
+        const host = articleHost(url);
+        const outlet = byPublisher.get(host) ?? [];
+        if (outlet.some(previous => previous.title && previous.event_date &&
+          Math.abs(Date.parse(previous.event_date) - Date.parse(item.event_date)) <= 172800000 &&
+          areDuplicateStories({title: previous.title, event_date: previous.event_date}, item))) {
+          existingCount++;
+          continue;
+        }
+        outlet.push({slug:item.slug, title:item.title, event_date:item.event_date, source_url:url});
+        byPublisher.set(host, outlet);
+        existingSlugs.add(item.slug);
+        existingUrls.add(canonical);
+        candidateRows.push({
+          slug: item.slug, title: item.title, summary: review.deck, deck: review.deck,
+          body: result.article.body, significance: review.deck,
+          company: extractCompany({ title: item.title, summary: review.deck, source: review.source }) ?? null,
+          source: review.source, source_url: url, image_url: result.article.imageUrl ?? item.image_url ?? null,
+          topic: item.topic, event_date: item.event_date, status: 'published',
+          published_at: item.published_at ?? null,
+        });
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(batch.length, ENRICH_CONCURRENCY)}, verifyNext));
+    held = holds.length;
+    if (held) {
+      const { error } = await supabase.from('news_review_candidates')
+        .upsert(holds, { onConflict: 'dedupe_key', ignoreDuplicates: true });
+      if (error) errors.push('Could not save editorial holds: ' + error.message);
+    }
     const rows = await applyDailyCapForInserts(supabase, candidateRows, errors);
 
     if (rows.length > 0) {
@@ -404,11 +479,10 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
   let summaryRemaining = 0;
   let imagesFilled = 0;
   let imagesRemaining = 0;
-  let rateLimited = false;
 
   // 5. Turn thin feed excerpts into real articles for rows that still need one.
-  if (!options.summarizeOnly && !options.imagesOnly) {
-    const enrich = await enrichStories(supabase, options.enrichLimit ?? enrichLimitFromEnv(), errors);
+  if (!options.summarizeOnly && !options.imagesOnly && budget > checked) {
+    const enrich = await enrichStories(supabase, budget - checked, errors);
     enriched = enrich.enriched;
     remaining = enrich.remaining;
     rateLimited = rateLimited || enrich.rateLimited;
@@ -464,7 +538,9 @@ export async function runIngest(options: IngestOptions = {}): Promise<IngestResu
   return {
     fetched,
     newItems,
-    existing: fetched - newItems,
+    checked,
+    held,
+    existing: existingCount,
     enriched,
     remaining,
     summarized,
@@ -542,27 +618,30 @@ async function enrichStories(
       const row = queue[cursor++];
       if (!row.source_url) continue;
 
-      const outcome = await extractArticle(row.source_url);
+      const outcome = await extractArticle(row.source_url, row.title);
 
-      if (outcome.status === 'ok') {
-        const fresh = extractiveSummary({ ...row, body: outcome.article.body }).deck;
+      const review = outcome.status === 'ok' ? reviewArticle(row.title, outcome.finalUrl, outcome.article.body) : null;
+      if (outcome.status === 'ok' && review?.accepted) {
+        const fresh = review.deck;
         const previous = resolveCardSummary(row);
         const { error: updateErr } = await supabase
           .from('stories')
           .update({
             body: outcome.article.body,
+            source_url: outcome.finalUrl,
+            source: review.source,
             // An excerpt-only pass may have exhausted its retries before the article arrived.
             summary_attempts: 0,
             llm_model: null,
-            ...(fresh.length > previous.length ? { deck: fresh } : {}),
+            ...(!articleHost(row.source_url) || fresh.length > previous.length ? { deck: fresh } : {}),
             // Re-derive with the freshly extracted body so the stored label
             // matches what read-time extraction used to produce.
             company:
               extractCompany({
                 title: row.title,
-                summary: row.summary,
+                summary: fresh,
                 body: outcome.article.body,
-                source: row.source,
+                source: review.source,
               }) ?? null,
             // The page was already fetched — keep its lead image when the feed
             // didn't provide one. Never clear an image that is already stored.
@@ -741,6 +820,7 @@ async function fillImages(
 
 type SummaryRow = {
   id: string;
+  source_url: string;
   title: string;
   summary: string;
   significance: string;
@@ -764,7 +844,7 @@ async function summarizeStories(
 
   let queue = supabase
     .from('stories')
-    .select('id, title, summary, significance, body, source, summary_attempts, llm_model, deck')
+    .select('id, title, summary, significance, body, source, source_url, summary_attempts, llm_model, deck')
     .eq('status', 'published')
     .lt('summary_attempts', SUMMARY_RETRY_LIMIT);
   queue = needsSummary ? queue.or(needsSummary) : queue.is('deck', null);
@@ -801,7 +881,7 @@ async function summarizeStories(
   const worker = async () => {
     while (cursor < rows.length) {
       const row = rows[cursor++];
-      const hasMaterial = Boolean(row.body || resolveCardSummary({ title: row.title, summary: row.summary }));
+      const hasMaterial = Boolean(articleHost(row.source_url) && row.body);
       const useLlm = hasMaterial && llmAvailable && !providerDown && llmCallsUsed < llmTopLimit;
 
       if (useLlm) {
@@ -813,8 +893,7 @@ async function summarizeStories(
 
       const input = {
         title: row.title,
-        summary: row.summary,
-        significance: row.significance,
+        summary: row.body ? undefined : row.summary,
         body: row.body,
         source: row.source,
       };
@@ -828,7 +907,7 @@ async function summarizeStories(
       if (outcome.providerFailed && ++providerFailures >= SUMMARY_PROVIDER_FAILURE_LIMIT) providerDown = true;
 
       const previous = resolveCardSummary({ title: row.title, deck: row.deck });
-      const improve = Boolean(outcome.deck) && (Boolean(outcome.model) ||
+      const improve = hasMaterial && Boolean(outcome.deck) && (Boolean(outcome.model) ||
         (!isFullOverview(previous) && outcome.deck.length > previous.length));
       const retryLater = outcome.rateLimited || outcome.providerFailed || (hasMaterial && llmAvailable && !useLlm);
       if (!improve && retryLater) continue;

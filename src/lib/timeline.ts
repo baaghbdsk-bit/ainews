@@ -1,10 +1,12 @@
-import { readyForHighlights } from './overview';
+import { isDiscoverySource, publisherName } from './publisher';
+import { storyModels, type StoryModel } from './benchmarks/news';
+import { readyForHighlights, readyForFeed } from './overview';
+import { createPublicClient } from './supabase/public';
 import { slugBatches } from './saved-library';
 import {
   getPublishedStories,
   getPublishedStoriesBySlugs,
   getPublishedStoriesForDate,
-  getPublishedStoriesCountForDate,
   getUpvoteCounts,
 } from '@/lib/actions/stories';
 import { stories as seedStories } from '@/app/stories';
@@ -21,6 +23,7 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 
 /** A timeline row carries the vote total the server read for its slug. */
 export interface TimelineStoryDisplay extends StoryDisplay {
+  relatedModels?: StoryModel[];
   upvoteCount?: number;
 }
 
@@ -65,16 +68,17 @@ function formatStoryForDisplay(
     id: story.id || story.slug,
     slug: story.slug,
     title: story.title,
+    relatedModels: storyModels(story.title, story.summary || story.deck),
     summary: story.summary || story.deck || '',
     significance: story.significance,
-    source: story.source,
+    source: publisherName(story.source, story.source_url),
     sourceUrl: story.source_url,
     company:
-      story.company ??
+      (isDiscoverySource(story.source) ? undefined : story.company) ??
       extractCompany({
         title: story.title,
         summary: story.summary || story.deck || '',
-        source: story.source,
+        source: isDiscoverySource(story.source) ? '' : story.source,
       }),
     imageUrl: story.image_url ?? null,
     deck: story.deck ?? null,
@@ -113,6 +117,7 @@ const dateHighlightsCache = new Map<string, CacheEntry<DateStoriesResult>>();
 const DATE_CACHE_TTL_MS = 120_000; // 2 minutes TTL for historical dates
 
 export function invalidateTimelineCache(): void {
+  rollingWindow = null;
   cachedTimeline = null;
   dateStoriesCache.clear();
   dateHighlightsCache.clear();
@@ -149,7 +154,6 @@ async function fetchMergedTimelineInternal(): Promise<TimelineStoryDisplay[]> {
 
   const merged: Story[] = [];
   const seenUrls = new Set<string>();
-  const seenTitleDate = new Set<string>();
   const aliasSlugs = new Map<string, string[]>();
 
   const pushStory = (story: Story) => {
@@ -158,8 +162,6 @@ async function fetchMergedTimelineInternal(): Promise<TimelineStoryDisplay[]> {
     seenUrls.add(urlKey);
 
     const titleDate = `${story.title.trim().toLowerCase()}|${story.event_date}`;
-    if (seenTitleDate.has(titleDate)) return;
-    seenTitleDate.add(titleDate);
 
     if (!story.image_url) {
       story.image_url = imageByUrl.get(urlKey) ?? imageByTitleDate.get(titleDate);
@@ -202,7 +204,7 @@ async function fetchMergedTimelineInternal(): Promise<TimelineStoryDisplay[]> {
     return formatStoryForDisplay(s, colorForTopic(s.topic), upvotes);
   });
 
-  return deduplicateStories(formatted);
+  return deduplicateStories(formatted.filter(readyForFeed));
 }
 
 /**
@@ -301,6 +303,43 @@ export async function getTimelinePage(filters: TimelineFilters, offset = 0, limi
   };
 }
 
+let rollingWindow: {day:string; at:number; result:Promise<TimelineStoryDisplay[]>} | null = null;
+
+export function getTrendingWindow(today: string) {
+  if (rollingWindow?.day === today && Date.now()-rollingWindow.at < TIMELINE_CACHE_TTL_MS) return rollingWindow.result;
+  const result = fetchWindow(today);
+  rollingWindow = {day:today, at:Date.now(), result};
+  result.catch(()=>{ if (rollingWindow?.result===result) rollingWindow=null; });
+  return result;
+}
+
+async function fetchWindow(today: string) {
+  const db = createPublicClient();
+  if (!db || IS_BUILD_TIME) return [];
+  const start = new Date(Date.parse(today) - 29 * 86400000).toISOString().slice(0, 10);
+  const rows: Story[] = [];
+  const signal = AbortSignal.timeout(12000);
+  for (;;) {
+    const { data, error, count } = await db.from('stories')
+      .select('id,slug,title,summary,significance,deck,why_it_matters,company,source,source_url,topic,event_date', { count: 'exact' })
+      .eq('status', 'published').gte('event_date', start).lte('event_date', today)
+      .order('event_date', { ascending: false }).order('id', { ascending: false })
+      .range(rows.length, rows.length + 499).abortSignal(signal);
+    if (error || !data) throw new Error('Trending window unavailable');
+    rows.push(...data as Story[]);
+    if (!data.length || rows.length >= (count ?? 0)) break;
+  }
+  const votes = await getUpvoteCounts();
+  const byDate = new Map<string, TimelineStoryDisplay[]>();
+  for (const row of rows) {
+    const item = formatStoryForDisplay(row, colorForTopic(row.topic), votes[row.slug] ?? 0);
+    const group = byDate.get(row.event_date) ?? [];
+    group.push(item);
+    byDate.set(row.event_date, group);
+  }
+  return [...byDate.values()].flatMap(group => deduplicateStories(group.filter(readyForFeed)));
+}
+
 /**
  * Lazy-load stories specifically for a given date (YYYY-MM-DD).
  * Supports on-demand 'highlights' mode (fast count + top 5 milestones)
@@ -331,8 +370,7 @@ export async function getStoriesForDate(
     }
 
     // Search the same candidate window as the full feed before excluding thin updates.
-    const [dbCount, dbRows, upvoteCounts] = await Promise.all([
-      getPublishedStoriesCountForDate(dateStr),
+    const [dbRows, upvoteCounts] = await Promise.all([
       getPublishedStoriesForDate(dateStr, 60),
       getUpvoteCounts().catch((): Record<string, number> => ({})),
     ]);
@@ -353,19 +391,12 @@ export async function getStoriesForDate(
       unique.push(formatStoryForDisplay(s, colorForTopic(s.topic), votes));
     }
 
-    if (unique.length < 5) {
-      // Do not fabricate stories for dates without real coverage.
-    }
-
-    let totalCount = dbCount + matchingSeeds.length;
-    if (unique.length > totalCount) totalCount = unique.length;
-
-    const deduped = deduplicateStories(unique);
+    const deduped = deduplicateStories(unique.filter(readyForFeed));
     const top5 = selectDigestHighlights(deduped.filter(readyForHighlights), 5);
 
     const result: DateStoriesResult = {
       stories: top5,
-      total: totalCount,
+      total: deduped.length,
       mode: 'highlights',
     };
 
@@ -395,11 +426,7 @@ export async function getStoriesForDate(
     unique.push(formatStoryForDisplay(s, colorForTopic(s.topic), votes));
   }
 
-    if (unique.length < 5) {
-      // Do not fabricate stories for dates without real coverage.
-    }
-
-  const dedupedUnique = deduplicateStories(unique);
+  const dedupedUnique = deduplicateStories(unique.filter(readyForFeed));
   dateStoriesCache.set(dateStr, { data: dedupedUnique, timestamp: now });
 
   // Pre-warm highlights cache from this complete set

@@ -1,3 +1,4 @@
+import { isDiscoverySource, publisherName } from '../publisher';
 import { XMLParser } from 'fast-xml-parser';
 import type { Story } from '@/lib/schemas/story';
 import { canonicalizeUrl, slugify } from '@/lib/slug';
@@ -328,7 +329,8 @@ function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
   // Keep summary empty rather than baking in "announced via <Feed>" source noise.
   const thinSummary = !summary || summary.length < 20 || summary.toLowerCase() === title.toLowerCase();
   const resolvedSummary = thinSummary ? '' : summary;
-  if (!isAiRelevantStory({ title, summary: resolvedSummary, source: feed.name })) {
+  const source = publisherName(feed.name, link, stripHtml(textOf(item.source)));
+  if (!isAiRelevantStory({ title, summary: resolvedSummary, source: isDiscoverySource(feed.name) ? '' : source })) {
     return null;
   }
   const topic = classifyStoryTopic({
@@ -343,7 +345,7 @@ function normalizeItem(item: RawItem, feed: FeedSource): Story | null {
     title: truncate(title, 255),
     summary: truncate(resolvedSummary, 1000),
     significance: buildSignificance(title, resolvedSummary, feed, eventDate),
-    source: feed.name,
+    source,
     source_url: link,
     image_url: bestImageUrl(item),
     topic,

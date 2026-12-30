@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   },
 };
 
-type BenchmarksSearchParams = Promise<{ view?: string }>;
+type BenchmarksSearchParams = Promise<{ view?: string; models?: string | string[]; tests?: string | string[] }>;
 
 async function BenchmarksView({ searchParams }: { searchParams: BenchmarksSearchParams }) {
   const params = await searchParams;
@@ -32,7 +32,10 @@ async function BenchmarksView({ searchParams }: { searchParams: BenchmarksSearch
       ? params.view
       : undefined;
 
-  return <ModelBenchmarksComparator initialView={initialView} audit={getFreshnessAuditSummary()} />;
+  return <ModelBenchmarksComparator initialView={initialView}
+    initialModels={typeof params.models === 'string' ? params.models.split(',') : undefined}
+    initialTests={typeof params.tests === 'string' ? params.tests.split(',') : undefined}
+    audit={getFreshnessAuditSummary()} />;
 }
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://app.neubench.workers.dev';

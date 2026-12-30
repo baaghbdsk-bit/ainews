@@ -1,8 +1,9 @@
 import { extractFromHtml } from '@extractus/article-extractor';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { resolvePublisherUrl } from '@/lib/discovery/google-news';
-import { isReaderArtifact } from '../overview';
+import { resolvePublisherUrl } from '../discovery/google-news.ts';
+import { isReaderArtifact, matchesArticle } from '../overview.ts';
+import { articleHost } from '../publisher.ts';
 
 /**
  * Fetch a story's source page and extract its article text — zero cost, no API
@@ -126,7 +127,7 @@ export interface ExtractedArticle {
  * (otherwise a burst permanently drops otherwise-readable stories).
  */
 export type ExtractOutcome =
-  | { status: 'ok'; article: ExtractedArticle }
+  | { status: 'ok'; article: ExtractedArticle; finalUrl: string }
   | { status: 'rate-limited' }
   | { status: 'unavailable' };
 
@@ -261,7 +262,11 @@ function runOnHost<T>(host: string, fn: () => Promise<T>): Promise<T> {
     hostNextAt.set(host, performance.now() + MIN_HOST_GAP_MS);
     return fn();
   });
-  hostChains.set(host, run.catch(() => undefined));
+  const settled = run.then(() => undefined, () => undefined);
+  hostChains.set(host, settled);
+  void settled.then(() => {
+    if (hostChains.get(host) === settled) hostChains.delete(host);
+  });
   return run;
 }
 
@@ -351,7 +356,7 @@ async function fetchHtml(url: string): Promise<FetchResult> {
  * Returns the extracted article, or a status describing why it couldn't be
  * extracted. Never throws.
  */
-export async function extractArticle(url: string): Promise<ExtractOutcome> {
+export async function extractArticle(url: string, headline?: string): Promise<ExtractOutcome> {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -365,11 +370,14 @@ export async function extractArticle(url: string): Promise<ExtractOutcome> {
   if (fetched.kind === 'rate-limited') return { status: 'rate-limited' };
 
   const finalUrl = fetched.kind === 'ok' ? new URL(fetched.finalUrl) : parsed;
+  if (!articleHost(finalUrl.href) || (headline && fetched.kind !== 'ok')) return { status: 'unavailable' };
+  let pageTitle = '';
 
   if (fetched.kind === 'ok') {
     let article;
     try {
       article = await extractFromHtml(fetched.html, finalUrl.toString());
+      pageTitle = article?.title ?? '';
     } catch {
       article = null;
     }
@@ -391,7 +399,8 @@ export async function extractArticle(url: string): Promise<ExtractOutcome> {
         const imageUrl =
           leadImageFromHtml(fetched.html, finalUrl) ??
           resolveImageUrl(article.image ?? '', finalUrl);
-        return { status: 'ok', article: { body, summary: summary || paragraphs[0], imageUrl } };
+        if (headline && !matchesArticle(headline, pageTitle, body)) return { status: 'unavailable' };
+        return { status: 'ok', finalUrl: finalUrl.href, article: { body, summary: summary || paragraphs[0], imageUrl } };
       }
     }
   }
@@ -404,7 +413,8 @@ export async function extractArticle(url: string): Promise<ExtractOutcome> {
     if (fetched.kind === 'ok') {
       jinaArticle.imageUrl = leadImageFromHtml(fetched.html, finalUrl);
     }
-    return { status: 'ok', article: jinaArticle };
+    if (headline && !matchesArticle(headline, pageTitle, jinaArticle.body)) return { status: 'unavailable' };
+    return { status: 'ok', finalUrl: finalUrl.href, article: jinaArticle };
   }
 
   return { status: 'unavailable' };
@@ -479,8 +489,8 @@ export async function fetchLeadImage(url: string): Promise<ImageOutcome> {
   }
   if (parsed.protocol !== 'https:') return { status: 'unavailable' };
 
-  const fetched = await runOnHost(parsed.host, () => fetchHtml(parsed.toString()));
+  const fetched = await fetchHtml(parsed.toString());
   if (fetched.kind === 'rate-limited') return { status: 'rate-limited' };
   if (fetched.kind !== 'ok') return { status: 'unavailable' };
-  return { status: 'ok', imageUrl: leadImageFromHtml(fetched.html, parsed) };
+  return { status: 'ok', imageUrl: leadImageFromHtml(fetched.html, new URL(fetched.finalUrl)) };
 }

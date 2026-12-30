@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { getTimelinePage, getStoriesForDate } from '@/lib/timeline';
+import { getTimelinePage, getStoriesForDate, getTrendingWindow } from '@/lib/timeline';
 import { PAGE_SIZE, type TimelineFilters } from '@/lib/timeline-shared';
 
 /**
@@ -13,6 +13,16 @@ import { PAGE_SIZE, type TimelineFilters } from '@/lib/timeline-shared';
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
+  if (params.get('window') === '30') {
+    try {
+      const stories = await getTrendingWindow(new Date().toISOString().slice(0,10));
+      return Response.json({stories, hasMore:false}, {
+        headers: {'Cache-Control':'public, max-age=60, s-maxage=300, stale-while-revalidate=300'},
+      });
+    } catch {
+      return Response.json({error:'Recent stories unavailable'}, {status:503});
+    }
+  }
 
 
   const dateParam = params.get('date');

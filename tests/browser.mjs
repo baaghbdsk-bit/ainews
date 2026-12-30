@@ -71,18 +71,22 @@ async function main() {
     const home = await browser.newPage();
     await open(home, "/");
     await continueAsGuest(home);
+    await home.waitForSelector(".ex-desktop-top-actions button.account-btn", { visible: true });
+    await home.click(".ex-desktop-top-actions button.account-btn");
+    await home.waitForSelector(".ex-desktop-top-actions .account-menu", { visible: true });
     const homeState = await home.evaluate(() => ({
       heading: document.querySelector("h1")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
-      links: [...document.querySelectorAll('nav[aria-label="Explorer sections"] a')]
+      links: [...document.querySelectorAll('nav[aria-label="Explorer sections"] a, .ex-brand, .ex-desktop-top-actions .account-menu a')]
+        .filter((link) => link.getClientRects().length > 0)
         .map((link) => link.getAttribute("href"))
         .filter(Boolean),
     }));
-    const requiredLinks = ["/latest", "/trending", "/benchmarks", "/saved", "/about", "/connect"];
+    const requiredLinks = ["/latest", "/trending", "/benchmarks", "/saved", "/events", "/about", "/connect"];
     const missingLinks = requiredLinks.filter((href) => !homeState.links.includes(href));
     record(
       "B01",
       "Root opens Latest and keeps section navigation available",
-      home.url().endsWith("/latest") && homeState.heading === "Latest AI News" && missingLinks.length === 0,
+      home.url().endsWith("/latest") && homeState.heading === "Highlights" && missingLinks.length === 0,
       `url=${home.url()} heading="${homeState.heading}" missing=${missingLinks.join(",") || "none"}`,
     );
     await home.close();
@@ -91,8 +95,13 @@ async function main() {
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
 
     await open(page, "/latest");
-    await continueAsGuest(page);
-    await sleep(750);
+    await sleep(1500);
+    const interrupted = await page.$('[role="dialog"], .pwa-install-prompt');
+    await page.tap(".ex-mobile-search-toggle");
+    await page.waitForSelector(".ex-mobile-search-input", { visible: true });
+    await page.tap(".ex-mobile-search-toggle");
+    await page.waitForSelector(".ex-mobile-search-input", { hidden: true, timeout: 3000 });
+    record("B02a", "Phone readers can open and close search without a startup dialog", !interrupted);
     const latestHeading = await page.$eval("h1", (heading) => heading.textContent?.trim() ?? "");
     const filterToggle = await page.$(".ex-mobile-filter-toggle");
     if (filterToggle) {
@@ -105,7 +114,7 @@ async function main() {
     record(
       "B02",
       "Latest route has a clear heading and usable mobile filters",
-      latestHeading === "Latest AI News" && Boolean(filterToggle) && filtersExpanded === "true",
+      latestHeading === "Highlights" && Boolean(filterToggle) && filtersExpanded === "true",
       `heading="${latestHeading}" filters=${Boolean(filterToggle)} expanded=${filtersExpanded}`,
     );
 
@@ -133,6 +142,9 @@ async function main() {
       { route: "/latest", name: "Latest", selector: ".ex-mobile-date-nav" },
       { route: "/trending", name: "Trending", selector: ".ex-mobile-filter-toggle" },
       { route: "/benchmarks", name: "Benchmarks", selector: ".view-tab-btn" },
+      { route: "/saved", name: "Saved", selector: ".mobile-primary-nav-items a" },
+      { route: "/events", name: "Calendar", selector: ".mobile-primary-nav-items a" },
+      { route: "/models", name: "Models", selector: ".mobile-primary-nav-items a" },
     ];
     const widths = [320, 390, 768];
     const problems = [];
@@ -180,7 +192,7 @@ async function main() {
     }
     record(
       "B06",
-      "Latest, Trending, and Benchmarks fit tablet/mobile widths with 44px controls",
+      "Reader and model pages fit tablet/mobile widths with 44px navigation controls",
       problems.length === 0,
       problems.join(" | ") || "320px, 390px, and 768px passed",
     );

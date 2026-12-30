@@ -1,3 +1,4 @@
+import { AI_MODELS_DATA } from '@/lib/benchmarks/data';
 import type { MetadataRoute } from 'next';
 
 import { ENTITIES } from '@/lib/dossier/entities';
@@ -58,5 +59,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
   }
 
+  entries.push({ url: BASE_URL + '/models', changeFrequency: 'daily' });
+  for (const model of AI_MODELS_DATA) {
+    entries.push({ url: BASE_URL + '/models/' + model.id, changeFrequency: 'daily' });
+  }
+  entries.push({ url: BASE_URL + '/events', changeFrequency: 'weekly' });
   return entries;
 }

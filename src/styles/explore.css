@@ -1747,9 +1747,6 @@
   .ex-mobile-search-toggle {
     display: none !important;
   }
-  .ex-top.archive-topbar .ex-desktop-top-actions {
-    display: none !important;
-  }
 
   .ex-mobile-header-search-bar {
     display: none !important;

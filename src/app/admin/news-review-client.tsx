@@ -10,6 +10,7 @@ import {
   Search,
 } from 'lucide-react';
 import { NeubenchSpinner } from '@/components/loading';
+import { articleHost } from '@/lib/publisher';
 import type { NewsReviewCandidate, NewsReviewStatus } from '@/lib/admin/news-review';
 
 interface FeedResponse {
@@ -260,7 +261,7 @@ export function NewsReviewClient() {
                       ) : null}
                     </td>
                     <td>
-                      {candidate.original_url ? (
+                      {candidate.original_url && articleHost(candidate.original_url) ? (
                         <a
                           href={candidate.original_url}
                           target="_blank"
@@ -283,7 +284,10 @@ export function NewsReviewClient() {
                       <div>Discovered: {formatDate(candidate.discovered_at)}</div>
                     </td>
                     <td>
-                      <span className="admin-badge admin-badge-slate">{candidate.hold_reason ?? '—'}</span>
+                        <span className="admin-badge admin-badge-slate">{candidate.hold_reason?.replaceAll('-', ' ') ?? '—'}</span>
+                        {candidate.source_evidence && typeof candidate.source_evidence === 'object' &&
+                          'score' in candidate.source_evidence && typeof candidate.source_evidence.score === 'number' &&
+                          <div>Overview score {candidate.source_evidence.score}/100</div>}
                       <div className="admin-news-review-validation">
                         Validation: {candidate.validation_status}
                       </div>

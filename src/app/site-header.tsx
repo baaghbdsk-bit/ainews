@@ -60,6 +60,8 @@ function GlobalNavLinks() {
       >
         Benchmarks
       </Link>
+      <Link href="/events" prefetch={false} className={`global-nav-link ${pathname === '/events' ? 'active' : ''}`}
+        aria-current={pathname === '/events' ? 'page' : undefined}>Events</Link>
     </nav>
   );
 }

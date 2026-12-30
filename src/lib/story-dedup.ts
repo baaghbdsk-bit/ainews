@@ -5,6 +5,8 @@
  * across live RSS ingestion, the database, timeline queries, and highlights.
  */
 
+import { articleHost, publisherName } from './publisher.ts';
+
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'after', 'amid', 'its', 'has', 'have',
   'from', 'over', 'into', 'new', 'about', 'says', 'say', 'report',
@@ -212,6 +214,9 @@ export function deduplicateStories<
     summary?: string | null;
     upvoteCount?: number;
     coverageCount?: number;
+    sourceUrl?: string;
+    source_url?: string;
+    reports?: { name: string; url: string; title: string }[];
   },
 >(stories: T[]): T[] {
   if (!stories || stories.length <= 1) return stories || [];
@@ -228,7 +233,8 @@ export function deduplicateStories<
       }
     }
 
-    const storyScore = scoreCanonicalAuthority(story);
+    const url = story.sourceUrl ?? story.source_url;
+    const storyScore = scoreCanonicalAuthority(story) - (url && !articleHost(url) ? 500 : 0);
 
     if (matchedCluster) {
       matchedCluster.items.push(story);
@@ -253,15 +259,19 @@ export function deduplicateStories<
     if (totalVotes > (finalStory.upvoteCount || 0)) {
       finalStory.upvoteCount = totalVotes;
     }
-    // Preserve how many stories/outlets covered this event so Top 5 can rank by buzz
-    const distinctSources = new Set(
-      cluster.items.map((it) => (it.source || '').trim().toLowerCase()).filter(Boolean),
-    ).size;
-    const maxExistingCoverage = cluster.items.reduce(
-      (max, it) => Math.max(max, it.coverageCount || 1),
-      1,
-    );
-    finalStory.coverageCount = Math.max(maxExistingCoverage, distinctSources, cluster.items.length);
+    const reports = new Map<string, {name: string; url: string; title: string}>();
+    const outlets = new Set<string>();
+    for (const item of [cluster.canonical, ...cluster.items]) {
+      const own = { name: item.source || '', url: item.sourceUrl || item.source_url || '', title: item.title };
+      for (const report of [own, ...(item.reports ?? [])]) {
+        const host = articleHost(report.url);
+        if (!host) continue;
+        outlets.add(host);
+        if (!reports.has(report.url)) reports.set(report.url, { ...report, name: publisherName(report.name, report.url) });
+      }
+    }
+    if (reports.size > 1) finalStory.reports = [...reports.values()];
+    finalStory.coverageCount = Math.max(1, outlets.size);
     return finalStory;
   });
 }

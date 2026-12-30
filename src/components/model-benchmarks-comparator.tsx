@@ -113,6 +113,8 @@ const LAB_FILTERS = [
 
 interface ModelBenchmarksComparatorProps {
   initialView?: ViewMode;
+  initialModels?: string[];
+  initialTests?: string[];
   embedded?: boolean;
   /**
    * Catalogue freshness. Supplied by the server, which is the only place
@@ -123,15 +125,19 @@ interface ModelBenchmarksComparatorProps {
 }
 
 export function ModelBenchmarksComparator({
-  initialView,
+  initialView, initialModels, initialTests,
   embedded = false,
   audit,
 }: ModelBenchmarksComparatorProps = {}) {
   // Deterministic fallback for the embedded (client-only) mount, which has no
   // server pass-through.
   const freshness: CatalogueFreshnessAudit = audit ?? getCatalogueAudit();
+  const requestedModels = [...new Set(initialModels)].filter(id => SCORED_MODELS.some(m => m.id === id)).slice(0, 5);
+  const requestedTests = [...new Set(initialTests)].filter(id => ALL_BENCHMARKS.some(t => t.id === id));
+  const incomplete = (initialModels && initialModels.length !== requestedModels.length) ||
+    (initialTests && initialTests.length !== requestedTests.length);
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>(() =>
-    topIds('aa-intelligence')
+    requestedModels.length ? requestedModels : topIds('aa-intelligence')
   );
 
   const [viewMode, setViewMode] = useState<ViewMode>(initialView || 'grid');
@@ -140,7 +146,7 @@ export function ModelBenchmarksComparator({
   const switchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const [selectedBenchmarkIds, setSelectedBenchmarkIds] = useState<string[]>(() =>
-    ALL_BENCHMARKS.map((b) => b.id)
+    requestedTests.length ? requestedTests : ALL_BENCHMARKS.map((b) => b.id)
   );
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isCatalogueLoading, setIsCatalogueLoading] = useState(false);
@@ -366,10 +372,10 @@ export function ModelBenchmarksComparator({
       <header className="bench-custom-hero" aria-label="About NeuBench Benchmarks">
         <div className="bench-custom-kicker">
           <ShieldCheck size={13} className="bench-kicker-icon" />
-          <span>Empirical Evaluation & Capability Index</span>
+          <span>Model benchmarks</span>
         </div>
         <h1 className="bench-custom-title">
-          Frontier Model Benchmarks & <span className="bench-custom-title-gradient">Capability Radar.</span>
+          Compare AI models
         </h1>
         <p className="bench-custom-lede">
           Compare {SCORED_MODELS.length} models with published results. Check individual test scores, context windows and API prices.
@@ -397,14 +403,12 @@ export function ModelBenchmarksComparator({
             <span className="bench-tag-bullet bullet-livecode" />
             ARC-AGI-2
           </span>
-          <span className="bench-custom-tag">
-            <span className="bench-tag-bullet bullet-pricing" />
-            API Pricing & Context
-          </span>
+          <Link className="bench-custom-tag" href="/models">All model profiles →</Link>
         </div>
       </header>
 
-      <ModelFinder selected={selectedModelIds} tests={selectedBenchmarkIds} compare={(ids, tests) => {
+      {incomplete && <p role="status">Some selections in this link are unavailable. Check the models and tests below. Empty selections use the defaults.</p>}
+      <ModelFinder view={pendingView ?? viewMode} selected={selectedModelIds} tests={selectedBenchmarkIds} compare={(ids, tests) => {
         setSelectedModelIds(ids);
         setSelectedBenchmarkIds(tests);
         handleViewChange('grid');
@@ -423,12 +427,12 @@ export function ModelBenchmarksComparator({
               <span className="bench-highlight-badge badge-models" title={`${selectedModels.length} models selected for comparison`}>
                 <span className="badge-dot dot-models" aria-hidden="true" />
                 <span className="badge-val">{selectedModels.length}</span>
-                <span className="badge-lbl">Models</span>
+                <span className="badge-lbl">{selectedModels.length === 1 ? 'Model' : 'Models'}</span>
               </span>
               <span className="bench-highlight-badge badge-benchmarks" title={`${benchmarkList.length} benchmark test suites active`}>
                 <span className="badge-dot dot-benchmarks" aria-hidden="true" />
                 <span className="badge-val">{benchmarkList.length}</span>
-                <span className="badge-lbl">Benchmarks</span>
+                <span className="badge-lbl">{benchmarkList.length === 1 ? 'Benchmark' : 'Benchmarks'}</span>
               </span>
               <span className="bench-highlight-status">Selected</span>
             </div>
@@ -489,7 +493,7 @@ export function ModelBenchmarksComparator({
                       className={`model-color-dot fill-${m.developerColor}`}
                       aria-hidden="true"
                     />
-                    <span className="active-tag-name">{m.name}</span>
+                    <Link className="active-tag-name" href={'/models/' + m.id}>{m.name}</Link>
                     <a
                       href={m.officialSourceUrl}
                       target="_blank"
@@ -802,7 +806,7 @@ export function ModelBenchmarksComparator({
             ) : (
               <BarChart2 size={16} />
             )}
-            <span>Benchmark Grid</span>
+            <span>Scores</span>
           </button>
 
           <button
@@ -817,7 +821,7 @@ export function ModelBenchmarksComparator({
             ) : (
               <Compass size={16} />
             )}
-            <span>Capability Radar</span>
+            <span>Radar</span>
           </button>
 
           <button
@@ -832,7 +836,7 @@ export function ModelBenchmarksComparator({
             ) : (
               <Zap size={16} />
             )}
-            <span>Capability vs Price</span>
+            <span>Price vs score</span>
           </button>
 
           <button
@@ -847,7 +851,7 @@ export function ModelBenchmarksComparator({
             ) : (
               <Layers size={16} />
             )}
-            <span>Technical Specs</span>
+            <span>Specs</span>
           </button>
         </div>
       </section>

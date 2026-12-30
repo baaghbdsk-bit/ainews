@@ -321,13 +321,24 @@ html[data-theme="dark"] .specs-table th {
     padding: 1.75rem 1.25rem;
   }
 
-  .benchmarks-table-wrapper {
+  .specs-table-wrapper, .benchmarks-table-wrapper {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
 
   .specs-table {
     min-width: 600px;
+  }
+
+  .specs-table-wrapper .specs-table {
+    min-width: 0;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .specs-table-wrapper .specs-table :is(th, td) {
+    padding: 12px 6px;
+    font-size: 14px;
+    white-space: normal;
   }
 }
 

@@ -1,9 +1,12 @@
 'use client';
 
+import { PhoneDetails } from '../reading-layout';
+import Link from 'next/link';
+
 import { useState } from 'react';
 import { AI_MODELS_DATA, BENCHMARK_DEFINITIONS, PREVIOUS_SNAPSHOT } from '@/lib/benchmarks/data';
 import { monthlyCost, shortlist } from '@/lib/benchmarks/finder';
-import styles from './model-finder.module.css';
+import './model-finder.css';
 
 const tasks = [
   ['swe-bench-pro', 'Coding'], ['aa-intelligence', 'General use'], ['terminal-bench', 'Terminal tasks'],
@@ -16,7 +19,8 @@ const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'
 const usd = (n: number) => n > 0 && n < 0.0001 ? '<$0.0001' : money.format(n);
 const storageKey = 'neubench.comparison.v1';
 
-export function ModelFinder({ selected, tests, compare }: {
+export function ModelFinder({ selected, tests, view, compare }: {
+  view: string;
   selected: string[]; tests: string[]; compare: (ids: string[], tests: string[]) => void;
 }) {
   const [test, setTest] = useState('swe-bench-pro');
@@ -35,6 +39,22 @@ export function ModelFinder({ selected, tests, compare }: {
   const results = valid ? shortlist(AI_MODELS_DATA, test, PREVIOUS_SNAPSHOT.scores,
     { input: +input, output: +output, budget: budget === '' ? null : +budget, open, gains }) : [];
   const rows = results.slice(0, 5);
+
+  const [manual, setManual] = useState('');
+  async function copyComparison() {
+    const url = new URL('/benchmarks', window.location.origin);
+    url.searchParams.set('models', selected.join(','));
+    url.searchParams.set('tests', tests.join(','));
+    url.searchParams.set('view', view);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setManual('');
+      setNotice('Link copied. It includes the models, tests and view. Your budget stays private.');
+    } catch {
+      setManual(url.href);
+      setNotice('Select and copy the link below.');
+    }
+  }
 
   function save() {
     try {
@@ -59,10 +79,10 @@ export function ModelFinder({ selected, tests, compare }: {
     } catch { setNotice('Could not read your saved comparison.'); }
   }
 
-  return <section className={styles.finder} aria-label="Model finder">
+  return <section className="model-finder-panel" aria-label="Model finder">
     <details>
       <summary>Find a model by task and budget</summary>
-      <div className={styles.fields}>
+      <div className="model-finder-fields">
         <label>Task and test<select value={test} onChange={e => setTest(e.target.value)}>
           {tasks.map(([key, label]) => <option key={key} value={key}>{label} · {BENCHMARK_DEFINITIONS[key].shortName}</option>)}
         </select></label>
@@ -74,7 +94,7 @@ export function ModelFinder({ selected, tests, compare }: {
           {priced.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select></label>
       </div>
-      <div className={styles.actions}>
+      <div className="model-finder-actions">
         <label><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} /> Open weights only</label>
         {PREVIOUS_SNAPSHOT.date && <label><input type="checkbox" checked={gains} onChange={e => setGains(e.target.checked)} /> Largest score increases</label>}
       </div>
@@ -85,26 +105,30 @@ export function ModelFinder({ selected, tests, compare }: {
         {current !== null && ' Current estimate ' + usd(current) + '/month.'}</p>
       {rows.map(({model, result, cost, delta}) => {
         const difference = current !== null && cost !== null ? +(current - cost).toFixed(8) : null;
-        return <div className={styles.row} key={model.id}>
-          <a href={result.sourceUrl} target="_blank" rel="noopener noreferrer">{model.name}</a>
-          <strong>{result.displayValue}</strong>
+        return <div className="model-finder-row" key={model.id}>
+          <Link href={'/models/' + model.id}>{model.name}</Link>
+          <a href={result.sourceUrl} target="_blank" rel="noopener noreferrer" title="Score source">{result.displayValue} ↗</a>
           <span>{delta === null ? 'No prior match' : delta === 0 ? 'Unchanged' :
             (delta > 0 ? '+' : '') + delta + (definition.unit === '%' ? ' pp' : ' ' + definition.unit)}</span>
           <span>{cost === null ? 'Price unknown' : usd(cost) + '/mo'}</span>
           <span>{difference === null ? '' : difference === 0 ? 'Same cost' : difference > 0 ? 'Save ' + usd(difference) : usd(-difference) + ' more'}</span>
         </div>;
       })}
-      {rows.length > 0 && <button className={styles.apply} onClick={() => {
+      {rows.length > 0 && <button className="model-finder-apply" onClick={() => {
         compare(rows.map(r => r.model.id), [test]);
         setNotice('Comparison updated below.');
       }}>Show {rows.length} {rows.length === 1 ? 'model' : 'models'} in comparison</button>}
       <p>1M means one million tokens. Estimates use listed API rates for the same workload and exclude caching, discounts and hosting your own model.</p>
       {PREVIOUS_SNAPSHOT.date && <p>Changes compare {PREVIOUS_SNAPSHOT.date} with {AI_MODELS_DATA[0].lastAuditedDate} for matching sources and tests. A revised score can reflect a retest. “pp” means percentage points.</p>}
     </details>
-    <div className={styles.actions}>
-      <button onClick={save}>Save current comparison</button>
-      <button onClick={restore}>Restore saved comparison</button>
+    <PhoneDetails title="Save or share this comparison">
+    <div className="model-finder-actions">
+      <button onClick={copyComparison}>Copy comparison link</button>
+      <button onClick={save}>Save comparison</button>
+      <button onClick={restore}>Restore saved</button>
       <span role="status">{notice || 'One saved comparison per browser. Saving replaces it.'}</span>
     </div>
+    {manual && <input className="model-finder-manual" aria-label="Comparison link" readOnly value={manual} onFocus={e => e.target.select()} />}
+    </PhoneDetails>
   </section>;
 }

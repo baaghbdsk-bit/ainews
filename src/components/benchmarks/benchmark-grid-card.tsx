@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+
 import React, { useState } from 'react';
 import { ExternalLink, HelpCircle, AlertCircle, Trophy, TrendingUp } from 'lucide-react';
 import type { AIModelRecord, BenchmarkDefinition } from '@/lib/benchmarks/types';
@@ -149,9 +151,7 @@ export function BenchmarkGridCard({ benchmark, selectedModels }: BenchmarkGridCa
                   className={`model-color-dot fill-${model.developerColor}`}
                   aria-hidden="true"
                 />
-                <span className="bench-bar-model-name" title={model.name}>
-                  {model.name}
-                </span>
+                <Link className="bench-bar-model-name" href={'/models/' + model.id} title={'View ' + model.name}>{model.name}</Link>
               </div>
 
               {/* Progress Track */}

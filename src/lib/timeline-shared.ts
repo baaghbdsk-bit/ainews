@@ -26,6 +26,7 @@ export interface StoryDisplay {
   color: string;
   /** Number of distinct stories/sources in this event cluster (used for buzz ranking). */
   coverageCount?: number;
+  reports?: { name: string; url: string; title: string }[];
 }
 
 export interface TimelineFacets {

@@ -10,7 +10,7 @@ const SEEN_KEY = 'neubench_welcome_seen';
 const listeners = new Set<() => void>();
 
 function readSeen(): boolean {
-  if (typeof window === 'undefined') return true;
+  if (typeof window === 'undefined' || window.matchMedia('(max-width: 1080px)').matches) return true;
   try {
     return sessionStorage.getItem(SEEN_KEY) === '1';
   } catch {
@@ -20,12 +20,15 @@ function readSeen(): boolean {
 }
 
 function subscribe(listener: () => void) {
+  const mobile = window.matchMedia('(max-width: 1080px)');
+  mobile.addEventListener('change', listener);
   listeners.add(listener);
   const onStorage = (e: StorageEvent) => {
     if (e.key === null || e.key === SEEN_KEY) listener();
   };
   window.addEventListener('storage', onStorage);
   return () => {
+    mobile.removeEventListener('change', listener);
     listeners.delete(listener);
     window.removeEventListener('storage', onStorage);
   };

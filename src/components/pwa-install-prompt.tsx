@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { Download, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -21,17 +22,24 @@ function isIos(): boolean {
   return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
 }
 
-export function PwaInstallPrompt() {
+export function PwaInstallPrompt({ slot }: { slot: HTMLElement | null }) {
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
   const [visible, setVisible] = useState(false);
   const [iosInstall, setIosInstall] = useState(false);
 
   useEffect(() => {
     if (isStandalone()) return;
 
+    const mobile = window.matchMedia("(max-width: 1080px)");
+    const syncSlot = () => setIsMobile(mobile.matches);
+    const frame = requestAnimationFrame(syncSlot);
+    mobile.addEventListener("change", syncSlot);
+    let timer = 0;
+    let dismissed = false;
     try {
       const dismissedUntil = Number(window.localStorage.getItem(DISMISSED_UNTIL_KEY) || 0);
-      if (dismissedUntil > Date.now()) return;
+      dismissed = dismissedUntil > Date.now();
     } catch {
       // Storage may be unavailable in a private browsing context.
     }
@@ -39,16 +47,22 @@ export function PwaInstallPrompt() {
     const handleBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
       setInstallEvent(event as InstallPromptEvent);
-      window.setTimeout(() => setVisible(true), 1200);
+      syncSlot();
+      if (!dismissed && !mobile.matches) timer = window.setTimeout(() => setVisible(true), 60000);
     };
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
 
     // Safari does not expose beforeinstallprompt, so give iOS users the
     // platform-specific Add to Home Screen instruction instead.
-    if (isIos()) window.setTimeout(() => { setIosInstall(true); setVisible(true); }, 1200);
+    if (isIos()) timer = window.setTimeout(() => {syncSlot(); setIosInstall(true);}, 300);
 
-    return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      mobile.removeEventListener("change", syncSlot);
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    };
   }, []);
 
   const dismiss = () => {
@@ -63,11 +77,17 @@ export function PwaInstallPrompt() {
   const install = async () => {
     if (!installEvent) return;
     await installEvent.prompt();
-    const choice = await installEvent.userChoice;
-    if (choice.outcome === "accepted") setVisible(false);
+    await installEvent.userChoice;
+    setVisible(false);
     setInstallEvent(null);
   };
 
+  if (isMobile) {
+    if (!slot || (!iosInstall && !installEvent)) return null;
+    return createPortal(iosInstall
+      ? <p>Install NeuBench with Share → Add to Home Screen.</p>
+      : <button type="button" onClick={() => void install()}>Install NeuBench</button>, slot);
+  }
   if (!visible) return null;
 
   return (

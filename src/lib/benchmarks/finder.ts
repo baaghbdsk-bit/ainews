@@ -1,6 +1,6 @@
 import type { AIModelRecord } from './types';
 
-export function monthlyCost(model: AIModelRecord, input: number, output: number) {
+export function monthlyCost(model: Pick<AIModelRecord, 'pricing'>, input: number, output: number) {
   const { inputPerMillion: prompt, outputPerMillion: reply } = model.pricing;
   if (typeof prompt !== 'number' || typeof reply !== 'number' ||
       ![prompt, reply, input, output].every(n => Number.isFinite(n) && n >= 0)) return null;

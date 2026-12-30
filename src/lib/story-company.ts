@@ -113,7 +113,7 @@ export function extractCompany(input: {
     input.title ?? '',
     input.summary ?? '',
     input.body ?? '',
-    input.source ?? '',
+    /^Google News\b/i.test(input.source ?? '') ? '' : input.source ?? '',
   ]
     .join(' ')
     .toLowerCase()
